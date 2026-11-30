@@ -21,19 +21,23 @@ from ai_chatbot.rag.embeddings import SentenceTransformerEncoder, load_or_build_
 from ai_chatbot.rag.evaluation import exact_match, f1_score, format_table, recall_at_k, summarize
 from ai_chatbot.rag.generator import OpenAIGenerator
 from ai_chatbot.rag.grader import PassThroughGrader
-from ai_chatbot.rag.models import RAGState
+from ai_chatbot.rag.models import Doc, RAGState
 from ai_chatbot.rag.pipeline import Orchestrator
 from ai_chatbot.rag.planner import TrivialPlanner
-from ai_chatbot.rag.retriever import DenseRetriever
+from ai_chatbot.rag.ports import Retriever
+from ai_chatbot.rag.retriever import BM25Retriever, DenseRetriever, HybridRetriever
 
 
-def build_baseline(k: int) -> Orchestrator:
-    docs = load_corpus(settings.data_dir / "corpus.jsonl")
+def _dense(docs: list[Doc]) -> DenseRetriever:
     encoder = SentenceTransformerEncoder(settings.embed_model, settings.embed_query_instruction)
     emb = load_or_build_index(encoder, settings.embed_model, docs, settings.data_dir / "index")
+    return DenseRetriever(docs, emb, encoder)
+
+
+def _orchestrator(retriever: Retriever, k: int) -> Orchestrator:
     return Orchestrator(
         planner=TrivialPlanner(),
-        retriever=DenseRetriever(docs, emb, encoder),
+        retriever=retriever,
         grader=PassThroughGrader(),
         generator=OpenAIGenerator(settings.llm_base_url, settings.llm_api_key, settings.llm_model),
         k=k,
@@ -41,7 +45,19 @@ def build_baseline(k: int) -> Orchestrator:
     )
 
 
-SYSTEMS: dict[str, Callable[[int], Orchestrator]] = {"baseline": build_baseline}
+def build_baseline(k: int) -> Orchestrator:
+    return _orchestrator(_dense(load_corpus(settings.data_dir / "corpus.jsonl")), k)
+
+
+def build_hybrid(k: int) -> Orchestrator:
+    docs = load_corpus(settings.data_dir / "corpus.jsonl")
+    return _orchestrator(HybridRetriever([_dense(docs), BM25Retriever(docs)]), k)
+
+
+SYSTEMS: dict[str, Callable[[int], Orchestrator]] = {
+    "baseline": build_baseline,
+    "hybrid": build_hybrid,
+}
 
 
 def retrieved_titles(state: RAGState) -> list[str]:

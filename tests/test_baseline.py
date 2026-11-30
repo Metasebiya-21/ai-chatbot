@@ -96,3 +96,27 @@ def test_orchestrator_detects_idk_and_budget() -> None:
     assert _orchestrator(FakeGenerator("I don't know.")).run("q").abstained
     state = _orchestrator(FakeGenerator("x"), budget=0).run("q")
     assert state.abstained and state.answer == IDK and state.trace[-1].step == "abstain"
+
+
+def test_bm25_matches_exact_tokens() -> None:
+    from ai_chatbot.rag.retriever import BM25Retriever
+
+    assert BM25Retriever(DOCS).retrieve("filmmaker Ed Wood", k=1)[0].title == "Ed Wood"
+
+
+class ListRetriever:
+    def __init__(self, ids: list[int]) -> None:
+        self.ids = ids
+
+    def retrieve(self, query: str, k: int) -> list[Doc]:
+        return [DOCS[i] for i in self.ids[:k]]
+
+
+def test_rrf_rewards_agreement() -> None:
+    from ai_chatbot.rag.retriever import HybridRetriever
+
+    # doc 1 is found by both retrievers; docs 0 and 2 by only one each
+    hybrid = HybridRetriever([ListRetriever([0, 1]), ListRetriever([1, 2])], c=60)
+    ranked = hybrid.retrieve("q", k=3)
+    assert [d.doc_id for d in ranked] == [1, 0, 2]
+    assert ranked[0].score == pytest.approx(1 / 62 + 1 / 61)
