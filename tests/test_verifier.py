@@ -51,20 +51,45 @@ def test_premises_include_pairs() -> None:
 
 
 class FakeNLI:
-    """Entailed only if the premise mentions both 'Shirley Temple' and the answer text."""
+    """Entailed only if one premise holds both 'Starring Shirley Temple' and the stated answer."""
 
     def entailment(self, pairs: list[tuple[str, str]]) -> np.ndarray:
-        return np.array([float("Shirley Temple" in p and h.endswith("Chief of Protocol")
-                               and "Chief of Protocol" in p) for p, h in pairs])
+        return np.array([float("Starring Shirley Temple" in p and h.startswith("She held")
+                               and h.removeprefix("She held ").rstrip(".") in p) for p, h in pairs])
+
+
+class Restater:
+    def __init__(self, reply: str | None = None) -> None:
+        self.reply = reply
+
+    def generate(self, system: str, user: str, state: RAGState) -> str:
+        state.charge_llm()
+        return self.reply or f"Sentence: She held {user.split('Answer: ')[1]}."
+
+
+EVIDENCE = [GradedDoc(KISS, Grade.CORRECT, 0.9, KISS.sentences),
+            GradedDoc(TEMPLE, Grade.CORRECT, 0.5, TEMPLE.sentences)]
 
 
 def test_nli_verifier_grounded_needs_two_docs() -> None:
-    ev = [GradedDoc(KISS, Grade.CORRECT, 0.9, KISS.sentences),
-          GradedDoc(TEMPLE, Grade.CORRECT, 0.5, TEMPLE.sentences)]
-    v = NLIVerifier(FakeNLI(), threshold=0.5)
-    assert v.verify("Which position?", "Chief of Protocol", ev, state()).passed
-    bad = v.verify("Which position?", "Ambassador", ev, state())
-    assert not bad.grounded and "not entailed" in bad.reason
+    v = NLIVerifier(FakeNLI(), threshold=0.5, restater=Restater())
+    s = state()
+    assert v.verify("Which position?", "Chief of Protocol", EVIDENCE, s).passed
+    assert s.llm_calls == 1
+    bad = v.verify("Which position?", "Ambassador", EVIDENCE, s)
+    assert not bad.grounded and "She held Ambassador." in bad.reason
+
+
+def test_restatement_must_keep_the_answer() -> None:
+    # The LLM 'restates' with a different answer -> fall back to the template, not entailed.
+    v = NLIVerifier(FakeNLI(), threshold=0.5, restater=Restater("She held Ambassador."))
+    assert not v.verify("Which position?", "Chief of Protocol", EVIDENCE, state()).grounded
+
+
+def test_no_answer_skips_llm() -> None:
+    s = state()
+    r = NLIVerifier(FakeNLI(), 0.5, restater=Restater()).verify("Who?", "I don't know", [], s)
+    assert not r.passed and s.llm_calls == 0
 
 
 def test_escalation_ladder() -> None:

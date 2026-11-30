@@ -13,6 +13,7 @@ from typing import Protocol
 import numpy as np
 
 from ai_chatbot.rag.models import GradedDoc, RAGState, Strategy, VerifyResult
+from ai_chatbot.rag.ports import Generator
 
 _YES_NO = {"yes", "no"}
 _YESNO_Q = re.compile(r"^(are|were|is|was|do|does|did|can|could|has|have|had)\b", re.I)
@@ -79,10 +80,42 @@ class NLIScorer:
         return np.asarray(probs)[:, self._entail]
 
 
-def hypothesis(question: str, answer: str) -> str:
-    """NLI checks statements, but answers are fragments ('Chief of Protocol'). Joining the
-    question and the answer gives a statement-like hypothesis without an extra LLM call."""
+RESTATE_SYSTEM = (
+    "Rewrite the question and its answer as ONE plain declarative sentence that states the "
+    "answer as a fact. Keep the answer's exact words. Reply with the sentence only.\n"
+    "Example: Question: Who directed Jaws? Answer: Steven Spielberg\n"
+    "Sentence: Jaws was directed by Steven Spielberg.\n"
+    "Example: Question: Were A and B both born in Ohio? Answer: no\n"
+    "Sentence: A and B were not both born in Ohio."
+)
+
+
+def template_hypothesis(question: str, answer: str) -> str:
+    """Fallback only: measured P(entailment) ~0.002 for a correct answer, because NLI models
+    judge statements and this is a question with a fragment appended."""
     return f"{question.strip()} {answer.strip()}"
+
+
+def _norm(s: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", s.lower()).split())
+
+
+def hypothesis(question: str, answer: str, restater: Generator | None, state: RAGState) -> str:
+    """A declarative sentence stating the answer, written by the LLM (one call).
+
+    The sentence must still contain the answer (except yes/no, which it turns into a
+    statement); otherwise the LLM may have answered the question itself, and NLI would then
+    check the LLM's answer instead of ours, so we fall back to the template.
+    """
+    if restater is None:
+        return template_hypothesis(question, answer)
+    reply = restater.generate(RESTATE_SYSTEM, f"Question: {question}\nAnswer: {answer}", state)
+    sentence = reply.strip().splitlines()[0].removeprefix("Sentence:").strip() if reply.strip() \
+        else ""
+    is_yes_no = answer.strip().lower().strip(".") in _YES_NO
+    if sentence and (is_yes_no or _norm(answer) in _norm(sentence)):
+        return sentence
+    return template_hypothesis(question, answer)
 
 
 def premises(evidence: list[GradedDoc], max_docs: int) -> list[str]:
@@ -94,25 +127,34 @@ def premises(evidence: list[GradedDoc], max_docs: int) -> list[str]:
 
 
 class NLIVerifier:
-    def __init__(self, scorer: EntailmentScorer, threshold: float, max_docs: int = 6) -> None:
+    def __init__(
+        self,
+        scorer: EntailmentScorer,
+        threshold: float,
+        restater: Generator | None = None,
+        max_docs: int = 6,
+    ) -> None:
         self.scorer = scorer
         self.threshold = threshold
+        self.restater = restater
         self.max_docs = max_docs
+
+    def groundedness(
+        self, question: str, answer: str, evidence: list[GradedDoc], state: RAGState
+    ) -> tuple[float, str]:
+        """Max P(entailment) of the answer statement over single docs and doc pairs."""
+        hyp = hypothesis(question, answer, self.restater, state)
+        scores = self.scorer.entailment([(p, hyp) for p in premises(evidence, self.max_docs)])
+        return (float(scores.max()) if len(scores) else 0.0), hyp
 
     def verify(
         self, question: str, answer: str, evidence: list[GradedDoc], state: RAGState
     ) -> VerifyResult:
         missing = completeness(question, answer, state)
-        if answer.strip().lower().strip(".") in _YES_NO:
-            # shortcut: "Q? yes" is not a statement NLI can judge; yes/no answers are checked for
-            # completeness only. Upgrade: have the LLM restate the answer as a full sentence.
-            score = 1.0
-        else:
-            hyp = hypothesis(question, answer)
-            scores = self.scorer.entailment([(p, hyp) for p in premises(evidence, self.max_docs)])
-            score = float(scores.max()) if len(scores) else 0.0
+        if missing == "no answer":  # nothing to ground; skip the LLM restatement
+            return VerifyResult(False, False, 0.0, (answer,), missing)
+        score, hyp = self.groundedness(question, answer, evidence, state)
         grounded = score >= self.threshold
         reason = "; ".join(r for r in (
-            missing, "" if grounded else f"not entailed by evidence ({score:.2f})") if r)
-        return VerifyResult(grounded, not missing, score,
-                            () if grounded else (answer,), reason)
+            missing, "" if grounded else f"not entailed by evidence ({score:.2f}): {hyp}") if r)
+        return VerifyResult(grounded, not missing, score, () if grounded else (hyp,), reason)

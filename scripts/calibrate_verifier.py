@@ -3,9 +3,9 @@
     uv run python scripts/calibrate_verifier.py [--trace results/traces/branching.jsonl]
                                                 [--keep-correct 0.9]
 
-For every answered, non-yes/no question in the trace, score P(entailment) of
-"<question> <answer>" against the evidence (each doc and each pair of docs), exactly as
-NLIVerifier does. The threshold keeps `keep-correct` of the EM-correct answers; the report
+For every answered question in the trace, the LLM restates question + answer as one sentence
+and NLI scores it against the evidence (each doc and each pair of docs), exactly as
+NLIVerifier does (needs Ollama running). The threshold keeps `keep-correct` of the EM-correct answers; the report
 shows how many wrong answers it would reject (send to escalation).
 
 shortcut: traces store titles, not the refiner's kept sentences, so evidence here is the full
@@ -23,8 +23,9 @@ from tqdm import tqdm
 
 from ai_chatbot.config import settings
 from ai_chatbot.rag.data import load_corpus
-from ai_chatbot.rag.models import Grade, GradedDoc
-from ai_chatbot.rag.verifier import NLIScorer, hypothesis, premises
+from ai_chatbot.rag.generator import OpenAIGenerator
+from ai_chatbot.rag.models import Grade, GradedDoc, RAGState
+from ai_chatbot.rag.verifier import NLIScorer, NLIVerifier
 
 
 def evidence_from_trace(trace: list[dict], by_title: dict) -> list[GradedDoc]:
@@ -46,17 +47,19 @@ def main() -> None:
 
     by_title = {d.title: d for d in load_corpus(settings.data_dir / "corpus.jsonl")}
     rows = [json.loads(line) for line in open(args.trace)]
-    rows = [r for r in rows if not r["abstained"] and r["pred"].strip().lower().strip(".")
-            not in {"yes", "no"}]
-    nli = NLIScorer(settings.nli_model)
+    rows = [r for r in rows if not r["abstained"]]
+    generator = OpenAIGenerator(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
+    verifier = NLIVerifier(NLIScorer(settings.nli_model), threshold=0.0, restater=generator)
 
-    scores, correct = [], []
+    scores, correct, examples = [], [], []
     for r in tqdm(rows, desc="nli"):
         ev = evidence_from_trace(r["trace"], by_title)
-        hyp = hypothesis(r["question"], r["pred"])
-        s = nli.entailment([(p, hyp) for p in premises(ev, max_docs=6)])
-        scores.append(float(s.max()) if len(s) else 0.0)
+        score, hyp = verifier.groundedness(r["question"], r["pred"], ev,
+                                           RAGState(r["question"], llm_budget=1))
+        scores.append(score)
         correct.append(r["em"] == 1.0)
+        examples.append({"question": r["question"], "pred": r["pred"], "em": r["em"],
+                         "statement": hyp, "score": round(score, 4)})
     s, y = np.array(scores), np.array(correct)
 
     threshold = float(np.quantile(s[y], 1 - args.keep_correct))
@@ -71,6 +74,7 @@ def main() -> None:
               "n_correct": int(y.sum()), "keep_correct": args.keep_correct,
               "threshold": round(threshold, 4), "table": table,
               "median_correct": float(np.median(s[y])), "median_wrong": float(np.median(s[~y]))}
+    report["examples"] = examples
     (settings.results_dir / "verifier_calibration.json").write_text(json.dumps(report, indent=2))
 
 

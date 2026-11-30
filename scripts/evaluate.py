@@ -89,7 +89,8 @@ def build_composite(k: int) -> Orchestrator:
     """Everything: guided planner, branching, corrective A, NLI verifier with escalation."""
     generator = _generator()
     planner = GuidedPlanner(generator, settings.max_branches, settings.max_hops)
-    verifier = NLIVerifier(NLIScorer(settings.nli_model), settings.verifier_threshold)
+    verifier = NLIVerifier(NLIScorer(settings.nli_model), settings.verifier_threshold,
+                           restater=generator)
     return _orchestrator(_corrective_executor(k, generator), generator, planner, verifier)
 
 
