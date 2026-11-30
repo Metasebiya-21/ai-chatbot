@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 
 from ai_chatbot.rag.executor import Executor
-from ai_chatbot.rag.models import BudgetExceeded, Branch, GradedDoc, RAGState
-from ai_chatbot.rag.ports import Generator, Planner
+from ai_chatbot.rag.models import BudgetExceeded, Branch, GradedDoc, Plan, RAGState, Strategy
+from ai_chatbot.rag.planner import BRIDGE, HeuristicPlanner
+from ai_chatbot.rag.ports import Generator, Planner, Verifier
 
 IDK = "I don't know"
 
@@ -50,41 +51,94 @@ def synthesis_prompt(question: str, branches: list[Branch]) -> str:
     return f"{found}Context:\n{format_context(docs)}\n\nQuestion: {question}"
 
 
-class Orchestrator:
-    """Runs plan -> execute (branches, each with retrieve + grade + correct) -> synthesize.
+def escalate(plan: Plan, question: str, max_hops: int) -> Plan | None:
+    """The next STRONGER plan after a failed verification, or None if there is none.
 
-    Escalation and abstention on a failed verification arrive in Phase 7.
+    SINGLE -> PARALLEL (if the question names two entities) or CHAINED;
+    PARALLEL -> CHAINED; CHAINED with n hops -> n+1 hops, up to max_hops.
+    Escalated hops reuse the generic template '{bridge} <question>' (no extra LLM call).
+    """
+    generic = f"{BRIDGE} {question}"
+    if plan.strategy is Strategy.SINGLE:
+        routed = HeuristicPlanner().plan(question, RAGState(question, llm_budget=0))
+        if routed.strategy is Strategy.PARALLEL:
+            return Plan(Strategy.PARALLEL, routed.sub_queries, "escalated from SINGLE")
+        return Plan(Strategy.CHAINED, (question, generic), "escalated from SINGLE")
+    if plan.strategy is Strategy.PARALLEL:
+        return Plan(Strategy.CHAINED, (question, generic), "escalated from PARALLEL")
+    if len(plan.sub_queries) < max_hops:
+        return Plan(Strategy.CHAINED, (*plan.sub_queries, generic), "escalated: one more hop")
+    return None
+
+
+class Orchestrator:
+    """Owns all control flow: plan -> execute -> synthesize -> verify -> escalate or abstain.
+
+    Correction (retrying a branch) happens inside the executor; ESCALATION (switching to a
+    stronger strategy after the answer fails verification) happens only here.
     """
 
     def __init__(
-        self, planner: Planner, executor: Executor, generator: Generator, llm_budget: int
+        self,
+        planner: Planner,
+        executor: Executor,
+        generator: Generator,
+        llm_budget: int,
+        verifier: Verifier | None = None,
+        max_hops: int = 3,
     ) -> None:
         self.planner = planner
         self.executor = executor
         self.generator = generator
         self.llm_budget = llm_budget
+        self.verifier = verifier
+        self.max_hops = max_hops
 
     def run(self, question: str) -> RAGState:
         state = RAGState(question=question, llm_budget=self.llm_budget)
         try:
             with state.step("plan") as d:
-                state.plan = self.planner.plan(question, state)
-                d.update(strategy=state.plan.strategy.value, sub_queries=state.plan.sub_queries)
-            state.tried.append(state.plan.strategy)
-            state.branches = self.executor.run(state.plan, state)
-
-            with state.step("generate") as d:
-                # SINGLE (no sub-answers) keeps the baseline prompt, so results stay comparable.
-                synthesizing = any(b.answer for b in state.branches)
-                reply = self.generator.generate(
-                    SYNTHESIS_SYSTEM if synthesizing else ANSWER_SYSTEM,
-                    synthesis_prompt(question, state.branches), state,
-                )
-                state.answer = reply.strip().splitlines()[0] if synthesizing and reply.strip() \
-                    else reply
-                d["answer"] = state.answer
-            state.abstained = bool(_IDK_RE.search(state.answer))
+                plan: Plan | None = self.planner.plan(question, state)
+                d.update(strategy=plan.strategy.value, sub_queries=plan.sub_queries)
+            while plan is not None:
+                state.plan = plan
+                state.tried.append(plan.strategy)
+                state.branches = self.executor.run(plan, state)
+                state.answer = self._generate(question, state)
+                if self.verifier is None:
+                    break
+                with state.step("verify", strategy=plan.strategy.value) as d:
+                    evidence = [g for b in state.branches for g in b.docs]
+                    state.verify = self.verifier.verify(question, state.answer, evidence, state)
+                    d.update(passed=state.verify.passed, grounded=state.verify.grounded,
+                             complete=state.verify.complete,
+                             groundedness=round(state.verify.groundedness, 4),
+                             reason=state.verify.reason)
+                if state.verify.passed:
+                    break
+                plan = escalate(plan, question, self.max_hops)
+                with state.step("escalate", rejected=state.answer,
+                                to=plan.strategy.value if plan else None) as d:
+                    if plan is not None:
+                        d["sub_queries"] = plan.sub_queries
+            if plan is None:  # the strongest strategy also failed verification
+                with state.step("abstain", reason="top strategy failed verification",
+                                last_answer=state.answer):
+                    state.answer, state.abstained = IDK, True
+            state.abstained = state.abstained or bool(_IDK_RE.search(state.answer or ""))
         except BudgetExceeded as e:
-            with state.step("abstain", reason=str(e)):
+            with state.step("abstain", reason=str(e), last_answer=state.answer):
                 state.answer, state.abstained = IDK, True
         return state
+
+    def _generate(self, question: str, state: RAGState) -> str:
+        with state.step("generate") as d:
+            # SINGLE (no sub-answers) keeps the baseline prompt, so results stay comparable.
+            synthesizing = any(b.answer for b in state.branches)
+            reply = self.generator.generate(
+                SYNTHESIS_SYSTEM if synthesizing else ANSWER_SYSTEM,
+                synthesis_prompt(question, state.branches), state,
+            )
+            answer = reply.strip().splitlines()[0] if synthesizing and reply.strip() else reply
+            d["answer"] = answer
+        return answer

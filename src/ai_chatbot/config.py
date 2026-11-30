@@ -37,6 +37,9 @@ class Settings:
     grader_lower: float = float(_env("GRADER_LOWER", "0.0025"))  # per doc: keeps 95% of gold
     grader_upper: float = float(_env("GRADER_UPPER", "0.8504"))  # per branch: best doc >= this
 
+    # Verifier: min P(entailment) for an answer to count as grounded (scripts/calibrate_verifier.py)
+    verifier_threshold: float = float(_env("VERIFIER_THRESHOLD", "0.5"))
+
     # Limits
     top_k: int = int(_env("TOP_K", "5"))
     max_hops: int = int(_env("MAX_HOPS", "3"))

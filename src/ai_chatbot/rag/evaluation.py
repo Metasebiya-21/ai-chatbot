@@ -54,14 +54,17 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
     groups: dict[str, list[dict[str, Any]]] = {"all": rows}
     for r in rows:
         groups.setdefault(r["type"], []).append(r)
-    return {
-        name: {"n": len(g), **{m: sum(float(r[m]) for r in g) / len(g) for m in METRICS}}
-        for name, g in groups.items()
-    }
+    out = {}
+    for name, g in groups.items():
+        answered = [r for r in g if not r["abstained"]]
+        out[name] = {"n": len(g), **{m: sum(float(r[m]) for r in g) / len(g) for m in METRICS},
+                     # EM on the questions the system chose to answer: what abstention buys
+                     "em_answered": sum(r["em"] for r in answered) / max(len(answered), 1)}
+    return out
 
 
 def format_table(summary: dict[str, dict[str, float]]) -> str:
-    cols = ("n", *METRICS)
+    cols = ("n", *METRICS, "em_answered")
     lines = [f"{'group':<12}" + "".join(f"{c:>16}" for c in cols)]
     for name, s in summary.items():
         lines.append(f"{name:<12}" + "".join(

@@ -84,6 +84,7 @@ class VerifyResult:
     complete: bool           # the answer addresses every part of the question
     groundedness: float      # mean entailment probability, for the trace
     unsupported: tuple[str, ...] = ()  # answer sentences the evidence does not entail
+    reason: str = ""                   # why it failed, for the trace
 
     @property
     def passed(self) -> bool:

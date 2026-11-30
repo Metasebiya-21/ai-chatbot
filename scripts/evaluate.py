@@ -26,6 +26,7 @@ from ai_chatbot.rag.models import Doc, RAGState
 from ai_chatbot.rag.pipeline import Orchestrator
 from ai_chatbot.rag.planner import GuidedPlanner, TrivialPlanner
 from ai_chatbot.rag.ports import Planner
+from ai_chatbot.rag.verifier import NLIScorer, NLIVerifier
 from ai_chatbot.rag.retriever import BM25Retriever, DenseRetriever, HybridRetriever
 
 
@@ -40,9 +41,13 @@ def _generator() -> OpenAIGenerator:
 
 
 def _orchestrator(
-    executor: Executor, generator: OpenAIGenerator, planner: Planner | None = None
+    executor: Executor,
+    generator: OpenAIGenerator,
+    planner: Planner | None = None,
+    verifier: NLIVerifier | None = None,
 ) -> Orchestrator:
-    return Orchestrator(planner or TrivialPlanner(), executor, generator, settings.llm_budget)
+    return Orchestrator(planner or TrivialPlanner(), executor, generator, settings.llm_budget,
+                        verifier=verifier, max_hops=settings.max_hops)
 
 
 def build_baseline(k: int) -> Orchestrator:
@@ -80,11 +85,20 @@ def build_branching(k: int) -> Orchestrator:
     return _orchestrator(_corrective_executor(k, generator), generator, planner)
 
 
+def build_composite(k: int) -> Orchestrator:
+    """Everything: guided planner, branching, corrective A, NLI verifier with escalation."""
+    generator = _generator()
+    planner = GuidedPlanner(generator, settings.max_branches, settings.max_hops)
+    verifier = NLIVerifier(NLIScorer(settings.nli_model), settings.verifier_threshold)
+    return _orchestrator(_corrective_executor(k, generator), generator, planner, verifier)
+
+
 SYSTEMS: dict[str, Callable[[int], Orchestrator]] = {
     "baseline": build_baseline,
     "hybrid": build_hybrid,
     "corrective": build_corrective,
     "branching": build_branching,
+    "composite": build_composite,
 }
 
 
