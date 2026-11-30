@@ -79,8 +79,12 @@ class PlanError(ValueError):
     pass
 
 
-def parse_plan(reply: str, max_branches: int, max_hops: int) -> Plan:
+def parse_plan(
+    reply: str, max_branches: int, max_hops: int, strategy: Strategy | None = None
+) -> Plan:
     """Parse and validate an LLM plan. Raises PlanError with a reason the trace can show.
+
+    `strategy`, if given, overrides whatever strategy the LLM wrote (GuidedPlanner).
 
     The LLM's output is untrusted input: anything not matching the contract is rejected
     rather than repaired, so a bad plan can never reach the executor.
@@ -94,10 +98,11 @@ def parse_plan(reply: str, max_branches: int, max_hops: int) -> Plan:
         raise PlanError(f"invalid JSON: {e.msg}") from e
     if not isinstance(data, dict):
         raise PlanError("JSON is not an object")
-    try:
-        strategy = Strategy(str(data.get("strategy", "")).strip().lower())
-    except ValueError as e:
-        raise PlanError(f"unknown strategy {data.get('strategy')!r}") from e
+    if strategy is None:
+        try:
+            strategy = Strategy(str(data.get("strategy", "")).strip().lower())
+        except ValueError as e:
+            raise PlanError(f"unknown strategy {data.get('strategy')!r}") from e
     subs = data.get("sub_queries")
     if not isinstance(subs, list) or not subs or not all(isinstance(s, str) and s.strip()
                                                          for s in subs):
@@ -133,3 +138,30 @@ class LLMPlanner:
         except PlanError as e:
             fb = self.fallback.plan(question, state)
             return Plan(fb.strategy, fb.sub_queries, f"fallback ({e}); {fb.reason}")
+
+
+class GuidedPlanner:
+    """Heuristic picks the strategy, the LLM writes the sub-queries for it.
+
+    Phase 5 showed each is good at one half: regex routing agreed with HotpotQA's type on
+    196/200 (the LLM: 133/200), while the LLM wrote far better hop queries
+    ('director of the film Big Stone Gap' vs. the heuristic's whole-question repeat).
+    """
+
+    def __init__(self, generator: Generator, max_branches: int, max_hops: int) -> None:
+        self.generator = generator
+        self.max_branches = max_branches
+        self.max_hops = max_hops
+        self.router = HeuristicPlanner()
+
+    def plan(self, question: str, state: RAGState) -> Plan:
+        routed = self.router.plan(question, state)
+        system = (f"{PLANNER_SYSTEM}\n\nThe strategy for this question is already decided: "
+                  f"{routed.strategy.value.upper()}. Use it.")
+        reply = self.generator.generate(system, f"Q: {question}", state)
+        try:
+            p = parse_plan(reply, self.max_branches, self.max_hops, strategy=routed.strategy)
+        except PlanError as e:
+            return Plan(routed.strategy, routed.sub_queries,
+                        f"fallback ({e}); {routed.reason}")
+        return Plan(p.strategy, p.sub_queries, f"{routed.reason}; queries by {p.reason}")

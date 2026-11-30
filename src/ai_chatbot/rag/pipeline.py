@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from ai_chatbot.rag.executor import Executor
-from ai_chatbot.rag.models import BudgetExceeded, Branch, GradedDoc, RAGState, Strategy
+from ai_chatbot.rag.models import BudgetExceeded, Branch, GradedDoc, RAGState
 from ai_chatbot.rag.ports import Generator, Planner
 
 IDK = "I don't know"
@@ -26,10 +26,23 @@ def format_context(docs: list[GradedDoc]) -> str:
     )
 
 
-class Orchestrator:
-    """Runs plan -> execute (retrieve + grade + correct) -> generate for one question.
+def synthesis_prompt(question: str, branches: list[Branch]) -> str:
+    """Sub-answers first (as 'found so far' facts), then the merged evidence, deduplicated.
 
-    SINGLE only for now; PARALLEL/CHAINED arrive in Phase 6, escalation in Phase 7.
+    With one SINGLE branch there are no sub-answers and this equals the baseline prompt.
+    """
+    facts = [f"- {b.query}: {b.answer}" for b in branches if b.answer]
+    seen: set[int] = set()
+    docs = [g for b in branches for g in b.docs
+            if not (g.doc.doc_id in seen or seen.add(g.doc.doc_id))]
+    found = "Found so far:\n" + "\n".join(facts) + "\n\n" if facts else ""
+    return f"{found}Context:\n{format_context(docs)}\n\nQuestion: {question}"
+
+
+class Orchestrator:
+    """Runs plan -> execute (branches, each with retrieve + grade + correct) -> synthesize.
+
+    Escalation and abstention on a failed verification arrive in Phase 7.
     """
 
     def __init__(
@@ -47,18 +60,11 @@ class Orchestrator:
                 state.plan = self.planner.plan(question, state)
                 d.update(strategy=state.plan.strategy.value, sub_queries=state.plan.sub_queries)
             state.tried.append(state.plan.strategy)
-            if state.plan.strategy is not Strategy.SINGLE:
-                raise NotImplementedError(f"{state.plan.strategy} arrives in Phase 6")
-
-            branch = Branch(query=state.plan.sub_queries[0])
-            state.branches.append(branch)
-            self.executor.run_branch(branch, state)
+            state.branches = self.executor.run(state.plan, state)
 
             with state.step("generate") as d:
                 state.answer = self.generator.generate(
-                    ANSWER_SYSTEM,
-                    f"Context:\n{format_context(branch.docs)}\n\nQuestion: {question}",
-                    state,
+                    ANSWER_SYSTEM, synthesis_prompt(question, state.branches), state
                 )
                 d["answer"] = state.answer
             state.abstained = bool(_IDK_RE.search(state.answer))

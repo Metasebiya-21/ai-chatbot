@@ -6,6 +6,7 @@ models, HTTP or files. That keeps each component testable with hand-built fakes.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -117,6 +118,8 @@ class RAGState:
     tried: list[Strategy] = field(default_factory=list)
     llm_calls: int = 0
     trace: list[TraceEvent] = field(default_factory=list)
+    # PARALLEL branches share this state from several threads; the lock keeps the budget exact.
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     @contextmanager
     def step(self, name: str, **detail: Any) -> Iterator[dict[str, Any]]:
@@ -130,6 +133,7 @@ class RAGState:
     def charge_llm(self) -> None:
         """Count one LLM call. Called only by the Generator adapter, so every call is counted
         once, no matter which component (planner, grader, verifier) triggered it."""
-        if self.llm_calls >= self.llm_budget:
-            raise BudgetExceeded(f"LLM budget of {self.llm_budget} calls exhausted")
-        self.llm_calls += 1
+        with self._lock:
+            if self.llm_calls >= self.llm_budget:
+                raise BudgetExceeded(f"LLM budget of {self.llm_budget} calls exhausted")
+            self.llm_calls += 1

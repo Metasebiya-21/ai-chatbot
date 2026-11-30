@@ -24,7 +24,8 @@ from ai_chatbot.rag.executor import Executor
 from ai_chatbot.rag.grader import CrossEncoderGrader, CrossEncoderScorer, PassThroughGrader
 from ai_chatbot.rag.models import Doc, RAGState
 from ai_chatbot.rag.pipeline import Orchestrator
-from ai_chatbot.rag.planner import TrivialPlanner
+from ai_chatbot.rag.planner import GuidedPlanner, TrivialPlanner
+from ai_chatbot.rag.ports import Planner
 from ai_chatbot.rag.retriever import BM25Retriever, DenseRetriever, HybridRetriever
 
 
@@ -38,8 +39,10 @@ def _generator() -> OpenAIGenerator:
     return OpenAIGenerator(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
 
 
-def _orchestrator(executor: Executor, generator: OpenAIGenerator) -> Orchestrator:
-    return Orchestrator(TrivialPlanner(), executor, generator, settings.llm_budget)
+def _orchestrator(
+    executor: Executor, generator: OpenAIGenerator, planner: Planner | None = None
+) -> Orchestrator:
+    return Orchestrator(planner or TrivialPlanner(), executor, generator, settings.llm_budget)
 
 
 def build_baseline(k: int) -> Orchestrator:
@@ -53,23 +56,35 @@ def build_hybrid(k: int) -> Orchestrator:
     return _orchestrator(Executor(hybrid, PassThroughGrader(), k), _generator())
 
 
-def build_corrective(k: int) -> Orchestrator:
+def _corrective_executor(k: int, generator: OpenAIGenerator) -> Executor:
     """Dense first (Phase 3: hybrid did not beat it), BM25 + query rewrite as the fallback."""
     docs = load_corpus(settings.data_dir / "corpus.jsonl")
-    generator = _generator()
     grader = CrossEncoderGrader(
         CrossEncoderScorer(settings.cross_encoder_model),
         upper=settings.grader_upper, lower=settings.grader_lower, judge=generator,
     )
-    executor = Executor(_dense(docs), grader, k, fallback=BM25Retriever(docs),
-                        rewriter=generator, max_retries=settings.max_corrective_retries)
-    return _orchestrator(executor, generator)
+    return Executor(_dense(docs), grader, k, fallback=BM25Retriever(docs), llm=generator,
+                    max_retries=settings.max_corrective_retries,
+                    max_branches=settings.max_branches, max_hops=settings.max_hops)
+
+
+def build_corrective(k: int) -> Orchestrator:
+    generator = _generator()
+    return _orchestrator(_corrective_executor(k, generator), generator)
+
+
+def build_branching(k: int) -> Orchestrator:
+    """Corrective + guided planner (heuristic strategy, LLM sub-queries) + branching."""
+    generator = _generator()
+    planner = GuidedPlanner(generator, settings.max_branches, settings.max_hops)
+    return _orchestrator(_corrective_executor(k, generator), generator, planner)
 
 
 SYSTEMS: dict[str, Callable[[int], Orchestrator]] = {
     "baseline": build_baseline,
     "hybrid": build_hybrid,
     "corrective": build_corrective,
+    "branching": build_branching,
 }
 
 

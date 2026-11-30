@@ -100,7 +100,7 @@ def test_executor_stops_when_correct() -> None:
 def test_executor_incorrect_rewrites_and_uses_fallback() -> None:
     llm = FakeLLM("good keywords")
     fallback = ListRetriever([GOOD])
-    ex = Executor(ListRetriever([BAD]), grader(), k=5, fallback=fallback, rewriter=llm,
+    ex = Executor(ListRetriever([BAD]), grader(), k=5, fallback=fallback, llm=llm,
                   max_retries=2)
     b, s = Branch("orig"), state()
     ex.run_branch(b, s)
@@ -112,7 +112,7 @@ def test_executor_incorrect_rewrites_and_uses_fallback() -> None:
 def test_executor_ambiguous_keeps_docs_and_retries_same_query_first() -> None:
     llm = FakeLLM("no", "no", "rewritten", "no")  # judge, judge, rewrite, judge
     fallback = ListRetriever([MEH])
-    ex = Executor(ListRetriever([MEH, BAD]), grader(llm), k=5, fallback=fallback, rewriter=llm,
+    ex = Executor(ListRetriever([MEH, BAD]), grader(llm), k=5, fallback=fallback, llm=llm,
                   max_retries=2)
     b = Branch("orig")
     ex.run_branch(b, state())
