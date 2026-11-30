@@ -33,6 +33,10 @@ class Settings:
     cross_encoder_model: str = _env("CROSS_ENCODER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
     nli_model: str = _env("NLI_MODEL", "cross-encoder/nli-deberta-v3-base")
 
+    # Grader thresholds, from scripts/calibrate.py (results/calibration.json)
+    grader_lower: float = float(_env("GRADER_LOWER", "0.0025"))  # per doc: keeps 95% of gold
+    grader_upper: float = float(_env("GRADER_UPPER", "0.8504"))  # per branch: best doc >= this
+
     # Limits
     top_k: int = int(_env("TOP_K", "5"))
     max_hops: int = int(_env("MAX_HOPS", "3"))

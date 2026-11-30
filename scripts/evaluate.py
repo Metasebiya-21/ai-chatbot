@@ -20,11 +20,11 @@ from ai_chatbot.rag.data import load_corpus, load_questions
 from ai_chatbot.rag.embeddings import SentenceTransformerEncoder, load_or_build_index
 from ai_chatbot.rag.evaluation import exact_match, f1_score, format_table, recall_at_k, summarize
 from ai_chatbot.rag.generator import OpenAIGenerator
-from ai_chatbot.rag.grader import PassThroughGrader
+from ai_chatbot.rag.executor import Executor
+from ai_chatbot.rag.grader import CrossEncoderGrader, CrossEncoderScorer, PassThroughGrader
 from ai_chatbot.rag.models import Doc, RAGState
 from ai_chatbot.rag.pipeline import Orchestrator
 from ai_chatbot.rag.planner import TrivialPlanner
-from ai_chatbot.rag.ports import Retriever
 from ai_chatbot.rag.retriever import BM25Retriever, DenseRetriever, HybridRetriever
 
 
@@ -34,29 +34,42 @@ def _dense(docs: list[Doc]) -> DenseRetriever:
     return DenseRetriever(docs, emb, encoder)
 
 
-def _orchestrator(retriever: Retriever, k: int) -> Orchestrator:
-    return Orchestrator(
-        planner=TrivialPlanner(),
-        retriever=retriever,
-        grader=PassThroughGrader(),
-        generator=OpenAIGenerator(settings.llm_base_url, settings.llm_api_key, settings.llm_model),
-        k=k,
-        llm_budget=settings.llm_budget,
-    )
+def _generator() -> OpenAIGenerator:
+    return OpenAIGenerator(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
+
+
+def _orchestrator(executor: Executor, generator: OpenAIGenerator) -> Orchestrator:
+    return Orchestrator(TrivialPlanner(), executor, generator, settings.llm_budget)
 
 
 def build_baseline(k: int) -> Orchestrator:
-    return _orchestrator(_dense(load_corpus(settings.data_dir / "corpus.jsonl")), k)
+    dense = _dense(load_corpus(settings.data_dir / "corpus.jsonl"))
+    return _orchestrator(Executor(dense, PassThroughGrader(), k), _generator())
 
 
 def build_hybrid(k: int) -> Orchestrator:
     docs = load_corpus(settings.data_dir / "corpus.jsonl")
-    return _orchestrator(HybridRetriever([_dense(docs), BM25Retriever(docs)]), k)
+    hybrid = HybridRetriever([_dense(docs), BM25Retriever(docs)])
+    return _orchestrator(Executor(hybrid, PassThroughGrader(), k), _generator())
+
+
+def build_corrective(k: int) -> Orchestrator:
+    """Dense first (Phase 3: hybrid did not beat it), BM25 + query rewrite as the fallback."""
+    docs = load_corpus(settings.data_dir / "corpus.jsonl")
+    generator = _generator()
+    grader = CrossEncoderGrader(
+        CrossEncoderScorer(settings.cross_encoder_model),
+        upper=settings.grader_upper, lower=settings.grader_lower, judge=generator,
+    )
+    executor = Executor(_dense(docs), grader, k, fallback=BM25Retriever(docs),
+                        rewriter=generator, max_retries=settings.max_corrective_retries)
+    return _orchestrator(executor, generator)
 
 
 SYSTEMS: dict[str, Callable[[int], Orchestrator]] = {
     "baseline": build_baseline,
     "hybrid": build_hybrid,
+    "corrective": build_corrective,
 }
 
 
@@ -91,6 +104,9 @@ def main() -> None:
                 "qid": q["qid"], "type": q["type"], "level": q["level"],
                 "question": q["question"], "gold": q["answer"], "pred": state.answer or "",
                 "recall": recall_at_k(retrieved_titles(state), q["gold_titles"], args.k),
+                "evidence_recall": recall_at_k(
+                    [g.doc.title for b in state.branches for g in b.docs], q["gold_titles"], 10**6
+                ),
                 "em": exact_match(state.answer or "", q["answer"]),
                 "f1": f1_score(state.answer or "", q["answer"]),
                 "abstained": state.abstained, "llm_calls": state.llm_calls,

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 
-from ai_chatbot.rag.models import BudgetExceeded, Branch, Grade, GradedDoc, RAGState, Strategy
-from ai_chatbot.rag.ports import Generator, Grader, Planner, Retriever
+from ai_chatbot.rag.executor import Executor
+from ai_chatbot.rag.models import BudgetExceeded, Branch, GradedDoc, RAGState, Strategy
+from ai_chatbot.rag.ports import Generator, Planner
 
 IDK = "I don't know"
 
@@ -26,25 +27,17 @@ def format_context(docs: list[GradedDoc]) -> str:
 
 
 class Orchestrator:
-    """Runs plan -> retrieve -> grade -> generate for one question and returns its state.
+    """Runs plan -> execute (retrieve + grade + correct) -> generate for one question.
 
-    Phase 2 supports SINGLE only; PARALLEL/CHAINED, correction and escalation come later.
+    SINGLE only for now; PARALLEL/CHAINED arrive in Phase 6, escalation in Phase 7.
     """
 
     def __init__(
-        self,
-        planner: Planner,
-        retriever: Retriever,
-        grader: Grader,
-        generator: Generator,
-        k: int,
-        llm_budget: int,
+        self, planner: Planner, executor: Executor, generator: Generator, llm_budget: int
     ) -> None:
         self.planner = planner
-        self.retriever = retriever
-        self.grader = grader
+        self.executor = executor
         self.generator = generator
-        self.k = k
         self.llm_budget = llm_budget
 
     def run(self, question: str) -> RAGState:
@@ -59,13 +52,7 @@ class Orchestrator:
 
             branch = Branch(query=state.plan.sub_queries[0])
             state.branches.append(branch)
-            with state.step("retrieve", query=branch.query) as d:
-                docs = self.retriever.retrieve(branch.query, self.k)
-                d["titles"] = [doc.title for doc in docs]
-            with state.step("grade") as d:
-                branch.docs = [g for g in self.grader.grade(branch.query, docs, state)
-                               if g.grade is not Grade.INCORRECT]
-                d["kept"] = [g.doc.title for g in branch.docs]
+            self.executor.run_branch(branch, state)
 
             with state.step("generate") as d:
                 state.answer = self.generator.generate(

@@ -44,7 +44,9 @@ def recall_at_k(retrieved_titles: list[str], gold_titles: list[str], k: int) -> 
     return len(set(retrieved_titles[:k]) & set(gold_titles)) / len(gold_titles)
 
 
-METRICS = ("recall", "em", "f1", "abstained", "llm_calls", "latency_ms")
+# recall: the first retrieval's top-k. evidence_recall: gold docs that actually reached the LLM
+# (after grading, correction and branching), which is what the later layers try to improve.
+METRICS = ("recall", "evidence_recall", "em", "f1", "abstained", "llm_calls", "latency_ms")
 
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
@@ -60,9 +62,9 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
 
 def format_table(summary: dict[str, dict[str, float]]) -> str:
     cols = ("n", *METRICS)
-    lines = [f"{'group':<12}" + "".join(f"{c:>12}" for c in cols)]
+    lines = [f"{'group':<12}" + "".join(f"{c:>16}" for c in cols)]
     for name, s in summary.items():
         lines.append(f"{name:<12}" + "".join(
-            f"{s[c]:>12.0f}" if c in ("n", "latency_ms") else f"{s[c]:>12.3f}" for c in cols
+            f"{s[c]:>16.0f}" if c in ("n", "latency_ms") else f"{s[c]:>16.3f}" for c in cols
         ))
     return "\n".join(lines)

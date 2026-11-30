@@ -34,6 +34,7 @@ def main() -> None:
             "type": ex["type"],
             "level": ex["level"],
             "gold_titles": sorted(set(ex["supporting_facts"]["title"])),
+            "context_titles": ex["context"]["title"],  # 2 gold + 8 distractors, for calibration
         })
 
     assert all(t in corpus for q in questions for t in q["gold_titles"]), "gold paragraph missing"

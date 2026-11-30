@@ -7,6 +7,7 @@ import pytest
 
 from ai_chatbot.rag.embeddings import load_or_build_index
 from ai_chatbot.rag.evaluation import exact_match, f1_score, recall_at_k, summarize
+from ai_chatbot.rag.executor import Executor
 from ai_chatbot.rag.grader import PassThroughGrader
 from ai_chatbot.rag.models import Doc, RAGState
 from ai_chatbot.rag.pipeline import IDK, Orchestrator
@@ -57,7 +58,7 @@ def test_metrics() -> None:
 
 
 def test_summarize_groups_by_type() -> None:
-    row = {"recall": 1, "em": 1, "f1": 1, "abstained": False, "llm_calls": 1, "latency_ms": 10}
+    row = {"recall": 1, "evidence_recall": 1, "em": 1, "f1": 1, "abstained": False, "llm_calls": 1, "latency_ms": 10}
     s = summarize([{**row, "type": "bridge"}, {**row, "type": "comparison", "em": 0}])
     assert s["all"]["n"] == 2 and s["all"]["em"] == 0.5 and s["bridge"]["em"] == 1.0
 
@@ -80,7 +81,7 @@ def test_dense_retriever_ranks_by_similarity() -> None:
 def _orchestrator(gen: FakeGenerator, budget: int = 5) -> Orchestrator:
     enc = FakeEncoder()
     r = DenseRetriever(DOCS, enc.encode_docs([d.title for d in DOCS]), enc)
-    return Orchestrator(TrivialPlanner(), r, PassThroughGrader(), gen, k=2, llm_budget=budget)
+    return Orchestrator(TrivialPlanner(), Executor(r, PassThroughGrader(), k=2), gen, budget)
 
 
 def test_orchestrator_single_strategy() -> None:
