@@ -17,6 +17,17 @@ ANSWER_SYSTEM = (
     f"If the context does not contain the answer, reply exactly: {IDK}"
 )
 
+SYNTHESIS_SYSTEM = (
+    "You answer questions using ONLY the numbered context passages.\n"
+    "'Found so far' lists results of earlier search steps. They can be wrong: use one only "
+    "where the context passages support it.\n"
+    "Answer the original question in the form it asks for: for 'who' or 'which' questions give "
+    "the name of the person or thing, not a date or attribute; for yes/no questions reply only "
+    "'yes' or 'no'.\n"
+    "Reply on ONE line with the shortest possible answer. No explanation, no list.\n"
+    f"If the context does not contain the answer, reply exactly: {IDK}"
+)
+
 _IDK_RE = re.compile(r"\b(don'?t|do not) know\b", re.IGNORECASE)
 
 
@@ -63,9 +74,14 @@ class Orchestrator:
             state.branches = self.executor.run(state.plan, state)
 
             with state.step("generate") as d:
-                state.answer = self.generator.generate(
-                    ANSWER_SYSTEM, synthesis_prompt(question, state.branches), state
+                # SINGLE (no sub-answers) keeps the baseline prompt, so results stay comparable.
+                synthesizing = any(b.answer for b in state.branches)
+                reply = self.generator.generate(
+                    SYNTHESIS_SYSTEM if synthesizing else ANSWER_SYSTEM,
+                    synthesis_prompt(question, state.branches), state,
                 )
+                state.answer = reply.strip().splitlines()[0] if synthesizing and reply.strip() \
+                    else reply
                 d["answer"] = state.answer
             state.abstained = bool(_IDK_RE.search(state.answer))
         except BudgetExceeded as e:
