@@ -1,0 +1,19 @@
+# notebooks
+jupyterlab
+ipywidgets
+
+# data
+datasets
+pandas
+numpy
+
+# embeddings (PyTorch backend)
+torch
+sentence-transformers
+
+# LLM client (works with Ollama locally or any OpenAI-compatible API)
+openai
+
+# utilities
+tqdm
+python-dotenv
