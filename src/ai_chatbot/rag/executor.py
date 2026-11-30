@@ -48,6 +48,7 @@ class Executor:
         max_retries: int = 0,
         max_branches: int = 4,
         max_hops: int = 3,
+        branching: bool = True,
     ) -> None:
         self.retriever = retriever
         self.grader = grader
@@ -57,10 +58,13 @@ class Executor:
         self.max_retries = max_retries if fallback is not None else 0
         self.max_branches = max_branches
         self.max_hops = max_hops
+        self.branching = branching  # False only for the '+adaptive' ablation row
 
     # ---- strategies ---------------------------------------------------------------------
 
     def run(self, plan: Plan, state: RAGState) -> list[Branch]:
+        if not self.branching:
+            return self._retrieve_only(plan, state)
         if plan.strategy is Strategy.PARALLEL:
             return self._parallel(plan.sub_queries[: self.max_branches], state)
         if plan.strategy is Strategy.CHAINED:
@@ -68,6 +72,19 @@ class Executor:
         branch = Branch(plan.sub_queries[0])
         self.run_branch(branch, state)
         return [branch]
+
+    def _retrieve_only(self, plan: Plan, state: RAGState) -> list[Branch]:
+        """Ablation: use the planner's queries for retrieval only, merged into one context, with
+        no sub-answers and no bridge hops. Separates what planning adds from what branching adds.
+        {bridge} hops cannot run without hop 1's answer, so CHAINED retrieves hop 1 + the question.
+        """
+        queries = [q for q in plan.sub_queries if BRIDGE not in q]
+        if plan.strategy is Strategy.CHAINED:
+            queries.append(state.question)
+        branches = [Branch(q) for q in dict.fromkeys(queries)][: self.max_branches]
+        for branch in branches:
+            self.run_branch(branch, state)
+        return branches
 
     def _parallel(self, queries: tuple[str, ...], state: RAGState) -> list[Branch]:
         """Independent sub-queries run concurrently; each gets its own short sub-answer, so the

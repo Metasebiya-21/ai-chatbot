@@ -71,3 +71,19 @@ def format_table(summary: dict[str, dict[str, float]]) -> str:
             f"{s[c]:>16.0f}" if c in ("n", "latency_ms") else f"{s[c]:>16.3f}" for c in cols
         ))
     return "\n".join(lines)
+
+
+def paired_bootstrap_ci(
+    a: list[float], b: list[float], n_resamples: int = 2000, seed: int = 0
+) -> tuple[float, float, float]:
+    """Mean of (b - a) over the same questions, with a 95% bootstrap confidence interval.
+
+    Paired: each resample draws whole questions, so both systems are always compared on the
+    same set. If the interval contains 0, the difference could be luck of the 200-question draw.
+    """
+    import numpy as np
+
+    d = np.asarray(b, dtype=float) - np.asarray(a, dtype=float)
+    idx = np.random.default_rng(seed).integers(0, len(d), size=(n_resamples, len(d)))
+    means = d[idx].mean(axis=1)
+    return float(d.mean()), float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))

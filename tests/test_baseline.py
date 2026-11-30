@@ -121,3 +121,12 @@ def test_rrf_rewards_agreement() -> None:
     ranked = hybrid.retrieve("q", k=3)
     assert [d.doc_id for d in ranked] == [1, 0, 2]
     assert ranked[0].score == pytest.approx(1 / 62 + 1 / 61)
+
+
+def test_paired_bootstrap_ci() -> None:
+    from ai_chatbot.rag.evaluation import paired_bootstrap_ci
+
+    mean, lo, hi = paired_bootstrap_ci([0.0] * 100, [1.0] * 50 + [0.0] * 50)
+    assert mean == 0.5 and lo < 0.5 < hi and lo > 0.3
+    mean, lo, hi = paired_bootstrap_ci([1.0, 0.0] * 50, [0.0, 1.0] * 50)  # same total, swapped
+    assert mean == 0.0 and lo < 0 < hi

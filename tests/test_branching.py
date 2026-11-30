@@ -99,3 +99,13 @@ def test_guided_planner_falls_back_on_invalid_queries() -> None:
     llm = ScriptedLLM(plan='{"sub_queries": ["only one"]}')
     p = GuidedPlanner(llm, 4, 3).plan("Who was born first, A or B?", RAGState("q", 5))
     assert p.sub_queries == ("A", "B") and p.reason.startswith("fallback (PARALLEL needs")
+
+
+def test_retrieve_only_ablation_skips_sub_answers_and_hops() -> None:
+    llm = ScriptedLLM()
+    ex, r = executor(llm)
+    ex.branching = False
+    state = RAGState("Kiss and Tell job?", llm_budget=5)
+    branches = ex.run(Plan(Strategy.CHAINED, ("Kiss and Tell actress", "{bridge} job")), state)
+    assert r.queries == ["Kiss and Tell actress", "Kiss and Tell job?"]
+    assert all(b.answer is None for b in branches) and state.llm_calls == 0

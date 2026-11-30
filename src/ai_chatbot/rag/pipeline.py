@@ -13,7 +13,8 @@ IDK = "I don't know"
 
 ANSWER_SYSTEM = (
     "You answer questions using ONLY the numbered context passages.\n"
-    "Reply with the shortest possible answer: a name, date, number or short phrase. "
+    "Reply with the shortest possible answer: a name, date, number or short phrase, never a "
+    "passage number. "
     "For yes/no questions reply only 'yes' or 'no'. No explanation, no full sentence.\n"
     f"If the context does not contain the answer, reply exactly: {IDK}"
 )
@@ -25,7 +26,8 @@ SYNTHESIS_SYSTEM = (
     "Answer the original question in the form it asks for: for 'who' or 'which' questions give "
     "the name of the person or thing, not a date or attribute; for yes/no questions reply only "
     "'yes' or 'no'.\n"
-    "Reply on ONE line with the shortest possible answer. No explanation, no list.\n"
+    "Reply on ONE line with the shortest possible answer, never a passage number. "
+    "No explanation, no list.\n"
     f"If the context does not contain the answer, reply exactly: {IDK}"
 )
 
