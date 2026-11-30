@@ -1,0 +1,95 @@
+"""Run a RAG system over data/questions.jsonl and score it.
+
+    uv run python scripts/evaluate.py --system baseline --k 5
+
+Prints the metrics table and writes results/<system>.json and results/traces/<system>.jsonl.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from collections.abc import Callable
+from dataclasses import asdict
+
+from tqdm import tqdm
+
+from ai_chatbot.config import settings
+from ai_chatbot.rag.data import load_corpus, load_questions
+from ai_chatbot.rag.embeddings import SentenceTransformerEncoder, load_or_build_index
+from ai_chatbot.rag.evaluation import exact_match, f1_score, format_table, recall_at_k, summarize
+from ai_chatbot.rag.generator import OpenAIGenerator
+from ai_chatbot.rag.grader import PassThroughGrader
+from ai_chatbot.rag.models import RAGState
+from ai_chatbot.rag.pipeline import Orchestrator
+from ai_chatbot.rag.planner import TrivialPlanner
+from ai_chatbot.rag.retriever import DenseRetriever
+
+
+def build_baseline(k: int) -> Orchestrator:
+    docs = load_corpus(settings.data_dir / "corpus.jsonl")
+    encoder = SentenceTransformerEncoder(settings.embed_model, settings.embed_query_instruction)
+    emb = load_or_build_index(encoder, settings.embed_model, docs, settings.data_dir / "index")
+    return Orchestrator(
+        planner=TrivialPlanner(),
+        retriever=DenseRetriever(docs, emb, encoder),
+        grader=PassThroughGrader(),
+        generator=OpenAIGenerator(settings.llm_base_url, settings.llm_api_key, settings.llm_model),
+        k=k,
+        llm_budget=settings.llm_budget,
+    )
+
+
+SYSTEMS: dict[str, Callable[[int], Orchestrator]] = {"baseline": build_baseline}
+
+
+def retrieved_titles(state: RAGState) -> list[str]:
+    """Titles in the order the retriever returned them, across all retrieve steps.
+
+    shortcut: multi-branch systems retrieve more than k docs in total; revisit how recall@k
+    counts them before the Phase 8 ablation.
+    """
+    titles = [t for e in state.trace if e.step == "retrieve" for t in e.detail["titles"]]
+    return list(dict.fromkeys(titles))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--system", choices=SYSTEMS, required=True)
+    parser.add_argument("--k", type=int, default=settings.top_k)
+    args = parser.parse_args()
+
+    system = SYSTEMS[args.system](args.k)
+    questions = load_questions(settings.data_dir / "questions.jsonl")
+    traces_dir = settings.results_dir / "traces"
+    traces_dir.mkdir(parents=True, exist_ok=True)
+
+    rows = []
+    with open(traces_dir / f"{args.system}.jsonl", "w") as trace_file:
+        for q in tqdm(questions, desc=args.system):
+            start = time.perf_counter()
+            state = system.run(q["question"])
+            latency_ms = (time.perf_counter() - start) * 1000
+            row = {
+                "qid": q["qid"], "type": q["type"], "level": q["level"],
+                "question": q["question"], "gold": q["answer"], "pred": state.answer or "",
+                "recall": recall_at_k(retrieved_titles(state), q["gold_titles"], args.k),
+                "em": exact_match(state.answer or "", q["answer"]),
+                "f1": f1_score(state.answer or "", q["answer"]),
+                "abstained": state.abstained, "llm_calls": state.llm_calls,
+                "latency_ms": latency_ms,
+            }
+            rows.append(row)
+            trace = [asdict(e) for e in state.trace]
+            trace_file.write(json.dumps({**row, "trace": trace}, default=str) + "\n")
+
+    summary = summarize(rows)
+    print(format_table(summary))
+    out = {"system": args.system, "k": args.k, "llm_model": settings.llm_model,
+           "embed_model": settings.embed_model, "summary": summary}
+    (settings.results_dir / f"{args.system}.json").write_text(json.dumps(out, indent=2))
+
+
+if __name__ == "__main__":
+    main()
