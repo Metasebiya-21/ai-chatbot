@@ -1,0 +1,38 @@
+{
+  "system": "corrective",
+  "k": 5,
+  "llm_model": "llama3.2:3b",
+  "embed_model": "BAAI/bge-small-en-v1.5",
+  "summary": {
+    "all": {
+      "n": 200,
+      "recall": 0.88,
+      "evidence_recall": 0.86,
+      "em": 0.4,
+      "f1": 0.4860001248751249,
+      "abstained": 0.09,
+      "llm_calls": 1.135,
+      "latency_ms": 3247.0710200450044
+    },
+    "comparison": {
+      "n": 34,
+      "recall": 1.0,
+      "evidence_recall": 1.0,
+      "em": 0.5,
+      "f1": 0.54359243697479,
+      "abstained": 0.029411764705882353,
+      "llm_calls": 1.2647058823529411,
+      "latency_ms": 2933.553910617641
+    },
+    "bridge": {
+      "n": 166,
+      "recall": 0.8554216867469879,
+      "evidence_recall": 0.8313253012048193,
+      "em": 0.3795180722891566,
+      "f1": 0.4742041091438681,
+      "abstained": 0.10240963855421686,
+      "llm_calls": 1.108433734939759,
+      "latency_ms": 3311.2853677590433
+    }
+  }
+}
