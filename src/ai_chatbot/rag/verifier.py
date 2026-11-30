@@ -68,7 +68,9 @@ class NLIScorer:
         import torch
         from sentence_transformers import CrossEncoder
 
-        self._ce = CrossEncoder(model_name)
+        # shortcut: CPU only. DeBERTa-v3 crashed on Apple MPS mid-batch ("gather: index -1 is out
+        # of bounds"), not reproducible per pair; upgrade: retry MPS on a newer torch.
+        self._ce = CrossEncoder(model_name, device="cpu")
         labels = {v.lower(): int(k) for k, v in self._ce.model.config.id2label.items()}
         self._entail = labels["entailment"]
         self._softmax = torch.nn.Softmax(dim=-1)

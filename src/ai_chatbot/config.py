@@ -38,7 +38,7 @@ class Settings:
     grader_upper: float = float(_env("GRADER_UPPER", "0.8504"))  # per branch: best doc >= this
 
     # Verifier: min P(entailment) for an answer to count as grounded (scripts/calibrate_verifier.py)
-    verifier_threshold: float = float(_env("VERIFIER_THRESHOLD", "0.5"))
+    verifier_threshold: float = float(_env("VERIFIER_THRESHOLD", "0.006"))
 
     # Limits
     top_k: int = int(_env("TOP_K", "5"))
