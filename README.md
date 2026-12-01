@@ -28,6 +28,19 @@ uv run python scripts/ablation.py        # all six systems (~4-6 h on an 8 GB M1
 uv run pytest                            # unit tests, fakes only: no downloads, no LLM
 ```
 
+Serve it over HTTP (`API_SYSTEM` in `.env` picks the system; default `composite`):
+
+```bash
+uv run uvicorn ai_chatbot.api.http.app:app --port 8000
+```
+
+```bash
+curl -X POST localhost:8000/ask -H 'content-type: application/json' -d '{"question": "Were Scott Derrickson and Ed Wood of the same nationality?"}'
+```
+
+The reply has the answer, whether the system abstained, the strategy it chose, the NLI
+groundedness, the source passages and the full step-by-step trace. Docs at `/docs`.
+
 Calibration scripts: `calibrate.py` (grader thresholds), `calibrate_verifier.py` (NLI threshold),
 `route.py` (planner routing accuracy).
 

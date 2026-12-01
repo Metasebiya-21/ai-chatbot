@@ -47,6 +47,10 @@ class Settings:
     max_corrective_retries: int = int(_env("MAX_CORRECTIVE_RETRIES", "2"))
     llm_budget: int = int(_env("LLM_BUDGET", "12"))
 
+    # Which system the API serves (any name in ai_chatbot.systems.SYSTEMS). The ablation found
+    # "baseline" equally accurate and ~5x faster; "composite" abstains instead of guessing.
+    api_system: str = _env("API_SYSTEM", "composite")
+
     # Paths
     data_dir: Path = Path(_env("DATA_DIR", str(ROOT / "data")))
     results_dir: Path = Path(_env("RESULTS_DIR", str(ROOT / "results")))
