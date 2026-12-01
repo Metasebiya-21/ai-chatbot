@@ -33,5 +33,7 @@ dev = [
     "ipykernel>=7.3.0",
     "ipywidgets>=8.1.9",
     "jupyterlab>=4.6.6",
+    "pillow>=12.3.0",
+    "playwright>=1.65.2",
     "pytest>=9.2.0",
 ]

@@ -1,5 +1,7 @@
 # Composite RAG: Adaptive + Branching + Corrective
 
+![Architecture](docs/assets/architecture.png)
+
 A multi-hop question-answering system on HotpotQA that combines three RAG patterns, each with one job:
 
 - **Adaptive (planner)** picks a strategy per question: `SINGLE` retrieval, `PARALLEL` sub-queries
@@ -15,6 +17,23 @@ A multi-hop question-answering system on HotpotQA that combines three RAG patter
 
 One `Orchestrator` owns the control flow; every step is timed into a `trace` on one `RAGState`.
 Design notes: [docs/architecture.md](docs/architecture.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    Q[Question] --> P["Planner (Adaptive)"]
+    P --> E["Executor (Branching)<br/>SINGLE · PARALLEL · CHAINED"]
+    E --> G["Retrieval grader (Corrective A)"]
+    G -. "retry: BM25 / rewrite" .-> E
+    G --> A[Answer]
+    A --> V["Verifier (Corrective B)"]
+    V -. "escalate strategy" .-> P
+    V --> O["Answer or 'I don't know'"]
+```
+
+Regenerating the diagram image: edit `docs/assets/architecture.html`, then run
+`uv run python scripts/render_architecture.py`.
 
 ## Run it
 
