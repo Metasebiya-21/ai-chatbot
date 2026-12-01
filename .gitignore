@@ -224,3 +224,4 @@ __marimo__/
 
 # RAG artifacts
 data/index/
+.claude
