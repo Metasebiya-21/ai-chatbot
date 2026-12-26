@@ -1,0 +1,127 @@
+"""HTTP API and the demo screen.
+
+    uv run uvicorn bank_assistant.api.app:app --port 8000
+
+Set ASSISTANT_HOHE_DIR to a downloaded Hohe model to turn the microphone on.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from bank_assistant.adapters.audit import JsonlAudit
+from bank_assistant.adapters.demo_bank import DemoBank
+from bank_assistant.assistant import MAX_CHARS, Assistant
+from bank_assistant.build import build_assistant
+from bank_assistant.models import Session
+from bank_assistant.ports import SpeechToText
+from bank_assistant.wire import to_json
+
+ROOT = Path(__file__).resolve().parents[3]
+WEB = Path(__file__).resolve().parents[1] / "web"
+SESSION_SECONDS = 15 * 60
+MAX_WAV_BYTES = 2_000_000  # about a minute of 16 kHz mono speech
+
+
+class Sessions:
+    """In memory, so a restart ends every conversation. Several servers would need a shared store."""
+
+    def __init__(self) -> None:
+        self._open: dict[str, Session] = {}
+        self._lock = threading.Lock()
+
+    def start(self, customer_id: str) -> Session:
+        session = Session(secrets.token_urlsafe(24), customer_id)
+        with self._lock:
+            now = time.monotonic()
+            self._open = {k: s for k, s in self._open.items() if now - s.seen_at < SESSION_SECONDS}
+            self._open[session.session_id] = session
+        return session
+
+    def get(self, session_id: str) -> Session:
+        with self._lock:
+            session = self._open.get(session_id)
+            if session is None or time.monotonic() - session.seen_at >= SESSION_SECONDS:
+                self._open.pop(session_id, None)
+                raise HTTPException(401, "session ended")
+            session.seen_at = time.monotonic()
+            return session
+
+
+class StartRequest(BaseModel):
+    customer_id: str
+
+
+class AskRequest(BaseModel):
+    session_id: str
+    text: str = Field(max_length=MAX_CHARS * 4)  # the assistant explains its own, shorter limit
+
+
+def _speech_from_env() -> SpeechToText | None:
+    if not (folder := os.getenv("ASSISTANT_HOHE_DIR")):
+        return None
+    from bank_assistant.adapters.hohe import HoheSpeech
+    return HoheSpeech(Path(folder))
+
+
+def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None) -> FastAPI:
+    app, sessions = FastAPI(title="Amharic bank assistant"), Sessions()
+
+    @app.get("/", include_in_schema=False)
+    def screen() -> FileResponse:
+        return FileResponse(WEB / "index.html")
+
+    @app.get("/api/demo")
+    def demo() -> dict[str, Any]:
+        return {"customers": bank.customers(), "speech": speech is not None}
+
+    # DEMO ONLY: picking a customer stands in for the bank app's login. In the real app the
+    # customer id must come from the login token, or anyone could read anyone's balance.
+    @app.post("/api/session")
+    def start(body: StartRequest) -> dict[str, str]:
+        if body.customer_id not in {c["id"] for c in bank.customers()}:
+            raise HTTPException(404, "unknown demo customer")
+        return {"session_id": sessions.start(body.customer_id).session_id}
+
+    @app.post("/api/ask")
+    def ask(body: AskRequest) -> dict[str, Any]:
+        return to_json(assistant.handle(sessions.get(body.session_id), body.text))
+
+    @app.post("/api/transcribe")
+    async def transcribe(request: Request, session_id: str) -> dict[str, Any]:
+        """Speech to text only: the customer sees what was heard, and the screen then asks it."""
+        sessions.get(session_id)
+        if speech is None:
+            raise HTTPException(503, "no speech model is loaded")
+        wav = bytearray()
+        async for chunk in request.stream():
+            wav += chunk
+            if len(wav) > MAX_WAV_BYTES:
+                raise HTTPException(413, "recording too long")
+        from fastapi.concurrency import run_in_threadpool
+        try:
+            heard = await run_in_threadpool(speech.transcribe, bytes(wav))  # the audio is never stored
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, "could not read the recording") from e
+        return {"text": heard.text, "confidence": heard.confidence}
+
+    return app
+
+
+def _default_app() -> FastAPI:
+    data = ROOT / "data"
+    bank = DemoBank(data / "demo_bank.json")
+    audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
+    return create_app(build_assistant(data, bank, audit), bank, _speech_from_env())
+
+
+app = _default_app()

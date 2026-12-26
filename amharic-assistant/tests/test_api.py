@@ -1,0 +1,55 @@
+import pytest
+from fastapi.testclient import TestClient
+
+import bank_assistant.api.app as api
+from bank_assistant.adapters.audit import MemoryAudit
+from bank_assistant.adapters.demo_bank import DemoBank
+from bank_assistant.build import build_assistant
+from bank_assistant.models import Transcript
+
+DATA = api.ROOT / "data"
+
+
+class Speech:
+    def transcribe(self, wav):
+        if not wav.startswith(b"RIFF"):
+            raise ValueError
+        return Transcript("ቀሪ ሂሳቤ ስንት ነው")
+
+
+def client(speech=None):
+    bank = DemoBank(DATA / "demo_bank.json")
+    return TestClient(api.create_app(build_assistant(DATA, bank, MemoryAudit()), bank, speech))
+
+
+def login(c, customer="dawit"):
+    return c.post("/api/session", json={"customer_id": customer}).json()["session_id"]
+
+
+def test_ask_uses_the_sessions_customer():
+    c = client()
+    a, b = login(c, "dawit"), login(c, "selam")
+    ask = lambda s: c.post("/api/ask", json={"session_id": s, "text": "ቀሪ ሂሳቤ ስንት ነው?"}).json()
+    assert len(ask(a)["accounts"]) == 1 and len(ask(b)["accounts"]) == 3 and len(ask(a)["accounts"]) == 1
+
+
+def test_no_session_no_answer():
+    assert client().post("/api/ask", json={"session_id": "guess", "text": "ቀሪ ሂሳቤ"}).status_code == 401
+
+
+def test_session_expires(monkeypatch):
+    c = client()
+    s = login(c)
+    monkeypatch.setattr(api, "SESSION_SECONDS", 0)
+    assert c.post("/api/ask", json={"session_id": s, "text": "ቀሪ ሂሳቤ"}).status_code == 401
+
+
+@pytest.mark.parametrize("body, status", [(b"RIFFxxxx", 200), (b"junk", 400), (b"RIFF" + b"x" * 2_000_001, 413)])
+def test_transcribe(body, status):
+    c = client(Speech())
+    assert c.post(f"/api/transcribe?session_id={login(c)}", content=body).status_code == status
+
+
+def test_transcribe_without_a_model():
+    c = client()
+    assert c.post(f"/api/transcribe?session_id={login(c)}", content=b"RIFF").status_code == 503

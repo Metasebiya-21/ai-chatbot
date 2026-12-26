@@ -1,0 +1,45 @@
+"""Ports: what the assistant needs from each component, with no idea how it is done.
+
+Same idea as `rag/ports.py` in ai-chatbot. The speech model and the place where models run are
+still open, so each one sits behind a Protocol and can be swapped without touching the assistant.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from bank_assistant.models import Account, Document, Hit, Routing, Transcript
+
+
+class BankUnavailable(Exception):
+    """The bank's system failed or timed out."""
+
+
+class Router(Protocol):
+    def route(self, text: str) -> Routing: ...
+
+
+class Retriever(Protocol):
+    """Best documents for a question, best first. Must only hold documents a customer may see."""
+
+    def search(self, question: str, k: int) -> list[Hit]: ...
+
+
+class AnswerWriter(Protocol):
+    """Turn a document into an answer. The assistant rejects any number the document does not hold."""
+
+    def write(self, question: str, document: Document) -> str: ...
+
+
+class BankAccounts(Protocol):
+    """Read-only on purpose: this release has no method that can change an account."""
+
+    def accounts(self, customer_id: str) -> list[Account]: ...
+
+
+class SpeechToText(Protocol):
+    def transcribe(self, wav: bytes) -> Transcript: ...
+
+
+class AuditLog(Protocol):
+    def record(self, entry: dict[str, Any]) -> None: ...

@@ -1,0 +1,15 @@
+{
+ "note": "Made-up customers, account numbers and balances.",
+ "customers": [
+  {"id": "selam", "name": "ሰላም", "about": "3 accounts", "accounts": [
+    {"kind": "savings", "name": "የቁጠባ ሂሳብ", "number": "1000200034410", "available": "18450.75", "currency": "ETB", "status": "active"},
+    {"kind": "current", "name": "ተንቀሳቃሽ ሂሳብ", "number": "1000200038832", "available": "1848.35", "currency": "ETB", "status": "active"},
+    {"kind": "child", "name": "የልጆች ቁጠባ ሂሳብ", "number": "1000200037056", "available": "5200.00", "currency": "ETB", "status": "active"}]},
+  {"id": "dawit", "name": "ዳዊት", "about": "1 account", "accounts": [
+    {"kind": "savings", "name": "የቁጠባ ሂሳብ", "number": "1000200051291", "available": "42.00", "currency": "ETB", "status": "active"}]},
+  {"id": "hana", "name": "ሐና", "about": "1 active and 1 dormant account", "accounts": [
+    {"kind": "current", "name": "ተንቀሳቃሽ ሂሳብ", "number": "1000200064821", "available": "76310.20", "currency": "ETB", "status": "active"},
+    {"kind": "savings", "name": "የቁጠባ ሂሳብ", "number": "1000200069903", "available": "310.00", "currency": "ETB", "status": "dormant"}]},
+  {"id": "yonas", "name": "ዮናስ", "about": "bank system not answering", "system_down": true, "accounts": []}
+ ]
+}

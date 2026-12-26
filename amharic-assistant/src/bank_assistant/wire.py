@@ -1,0 +1,20 @@
+"""A reply as plain JSON, shared by the HTTP API and the browser demo."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from bank_assistant.models import Reply
+from bank_assistant.replies import money
+
+
+def to_json(reply: Reply) -> dict[str, Any]:
+    return {
+        "kind": reply.kind.value,
+        "text": reply.text,
+        "accounts": [{"name": a.name, "number": a.masked, "balance": money(a.available, a.currency),
+                      "status": a.status} for a in reply.accounts],
+        "source": reply.source and {"title": reply.source.title, "version": reply.source.version},
+        "options": [{"label": o.label, "say": o.say} for o in reply.options],
+        "trace": reply.trace,
+    }

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amharic-bank-assistant"
+version = "0.1.0"
+description = "Amharic assistant for bank questions and balances (release 1 prototype)"
+requires-python = ">=3.10"
+dependencies = ["fastapi>=0.110", "uvicorn>=0.29"]
+
+[project.optional-dependencies]
+speech = ["torch==2.8.0", "transformers>=4.50,<5", "numpy<2", "soundfile", "pyctcdecode", "kenlm", "setuptools<80", "huggingface_hub"]  # versions the Hohe model is known to run with
+train = ["scikit-learn"]
+dev = ["pytest", "httpx"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+bank_assistant = ["web/*.html"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "scripts"]
+testpaths = ["tests"]

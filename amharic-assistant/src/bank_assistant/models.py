@@ -1,0 +1,122 @@
+"""Data contracts shared by every component. Plain dataclasses: no HTTP, files or models here."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from decimal import Decimal
+from enum import Enum
+from typing import Any
+
+
+class Route(str, Enum):
+    """What the customer wants. Only BALANCE and QUESTION do work in this release."""
+
+    BALANCE = "balance"
+    QUESTION = "question"
+    TRANSFER = "transfer"
+    CARD = "card"
+    SPENDING = "spending"
+    BILL = "bill"
+    HUMAN = "human"
+    GREETING = "greeting"
+    OTHER = "other"
+
+
+class ReplyKind(str, Enum):
+    BALANCE = "balance"
+    ANSWER = "answer"
+    UNSURE = "unsure"          # asks again, with choices to tap
+    LATER = "later"            # understood, but not in this release
+    REFUSED = "refused"        # understood, and never allowed
+    GREETING = "greeting"
+    HANDOFF = "handoff"        # offers a live specialist
+    UNAVAILABLE = "unavailable"  # the bank's system did not answer
+
+
+@dataclass(frozen=True)
+class Routing:
+    route: Route
+    confidence: float
+
+
+@dataclass(frozen=True)
+class Document:
+    doc_id: str
+    title: str
+    text: str
+    version: str
+    access: str  # "public" or "internal"
+
+
+@dataclass(frozen=True)
+class Hit:
+    document: Document
+    score: float  # 0 to 1; how much of the question the document covers
+
+
+@dataclass(frozen=True)
+class Account:
+    kind: str  # savings, current, child, ...
+    name: str  # Amharic, as the customer sees it
+    number: str
+    available: Decimal
+    currency: str
+    status: str  # active, dormant, blocked
+
+    @property
+    def masked(self) -> str:
+        return "•••• " + self.number[-4:]
+
+
+@dataclass(frozen=True)
+class Option:
+    """A choice the customer can tap. `say` is sent as if they had typed it."""
+
+    label: str
+    say: str
+
+
+@dataclass(frozen=True)
+class Transcript:
+    text: str
+    confidence: float | None = None  # None: the speech model gives no score
+
+
+@dataclass
+class Reply:
+    kind: ReplyKind
+    text: str
+    accounts: tuple[Account, ...] = ()
+    source: Document | None = None
+    options: tuple[Option, ...] = ()
+    trace: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class Session:
+    """What the assistant remembers. The customer comes from the app's login, never from the text."""
+
+    session_id: str
+    customer_id: str
+    last_route: Route | None = None
+    offered: tuple[Document, ...] = ()  # documents shown as choices, waiting for a tap
+    misses: int = 0  # requests in a row that were not understood or not answered
+    seen_at: float = field(default_factory=time.monotonic)
+
+
+class Trace:
+    """Every decision for one message, timed. It becomes the audit record, so it holds masked text only."""
+
+    def __init__(self) -> None:
+        self.steps: list[dict[str, Any]] = []
+
+    @contextmanager
+    def step(self, name: str, **detail: Any) -> Iterator[dict[str, Any]]:
+        start = time.perf_counter()
+        try:
+            yield detail
+        finally:
+            self.steps.append({"step": name, "ms": round((time.perf_counter() - start) * 1000, 1), **detail})
