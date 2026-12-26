@@ -2,7 +2,8 @@
 
     uv run uvicorn bank_assistant.api.app:app --port 8000
 
-Set ASSISTANT_HOHE_DIR to a downloaded Hohe model to turn the microphone on.
+Set ASSISTANT_HOHE_DIR to a downloaded Hohe model to turn the microphone on, and ASSISTANT_VOICE_DIR
+with ASSISTANT_VOICE_BASE_DIR to downloaded Chatterbox models to read replies aloud.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WEB = Path(__file__).resolve().parents[1] / "web"
 SESSION_SECONDS = 15 * 60
 REPLIES_KEPT = 20  # replies per session that can still be read out
+SHARED_AUDIO_KEPT = 200
 MAX_WAV_BYTES = 2_000_000  # about a minute of 16 kHz mono speech
 
 
@@ -76,9 +78,18 @@ def _speech_from_env() -> SpeechToText | None:
     return HoheSpeech(Path(folder))
 
 
+def _voice_from_env() -> TextToSpeech | None:
+    model, base, sample = (os.getenv(f"ASSISTANT_VOICE_{k}") for k in ("DIR", "BASE_DIR", "SAMPLE"))
+    if not (model and base):
+        return None
+    from bank_assistant.adapters.chatterbox import ChatterboxVoice
+    return ChatterboxVoice(Path(model), Path(base), Path(sample) if sample else None)
+
+
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
                voice: TextToSpeech | None = None) -> FastAPI:
     app, sessions = FastAPI(title="Amharic bank assistant"), Sessions()
+    shared_audio: dict[str, bytes] = {}  # never holds a balance
 
     @app.get("/", include_in_schema=False)
     def screen() -> FileResponse:
@@ -101,7 +112,7 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
         session = sessions.get(body.session_id)
         reply = assistant.handle(session, body.text)
         reply_id = secrets.token_urlsafe(8)
-        session.spoken[reply_id] = spoken.reply(reply)
+        session.spoken[reply_id] = (spoken.reply(reply), bool(reply.accounts))
         while len(session.spoken) > REPLIES_KEPT:
             session.spoken.pop(next(iter(session.spoken)))
         return {**to_json(reply), "reply_id": reply_id}
@@ -109,12 +120,16 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
     # Takes a reply's id, not text, so nobody can make the bank's voice say something else.
     @app.get("/api/speak")
     def speak(session_id: str, reply_id: str) -> Response:
-        said = sessions.get(session_id).spoken.get(reply_id)
-        if said is None:
+        found = sessions.get(session_id).spoken.get(reply_id)
+        if found is None:
             raise HTTPException(404, "no such reply")
         if voice is None:
             raise HTTPException(503, "no voice model is loaded")
-        return Response(voice.speak(said), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+        said, private = found
+        wav = shared_audio.get(said) or voice.speak(said)
+        if not private and len(shared_audio) < SHARED_AUDIO_KEPT:
+            shared_audio[said] = wav  # the same answer for every customer, so make it once
+        return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     @app.post("/api/transcribe")
     async def transcribe(request: Request, session_id: str) -> dict[str, Any]:
@@ -140,7 +155,7 @@ def _default_app() -> FastAPI:
     data = ROOT / "data"
     bank = DemoBank(data / "demo_bank.json")
     audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
-    return create_app(build_assistant(data, bank, audit), bank, _speech_from_env())
+    return create_app(build_assistant(data, bank, audit), bank, _speech_from_env(), _voice_from_env())
 
 
 app = _default_app()

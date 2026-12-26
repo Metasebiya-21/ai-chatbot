@@ -10,7 +10,9 @@ requires-python = ">=3.10"
 dependencies = ["fastapi>=0.110", "uvicorn>=0.29"]
 
 [project.optional-dependencies]
-speech = ["torch==2.8.0", "transformers>=4.50,<5", "numpy<2", "soundfile", "pyctcdecode", "kenlm", "setuptools<80", "huggingface_hub"]  # versions the Hohe model is known to run with
+# Tested together with torch 2.6 and transformers 5.2, which the voice model fixes.
+speech = ["torch>=2.6,<2.9", "transformers>=4.50,<5.3", "numpy<2", "soundfile", "pyctcdecode", "kenlm", "setuptools<80", "huggingface_hub"]
+voice = ["chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox@5de7a54aa4e5e2baadb0182dde554908b48b85c2", "peft", "soundfile", "setuptools<80", "huggingface_hub"]
 train = ["scikit-learn"]
 dev = ["pytest", "httpx"]
 

@@ -24,6 +24,19 @@ hf download snapwre/hohe-asr-amharic --local-dir models/hohe
 ASSISTANT_HOHE_DIR=models/hohe uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000
 ```
 
+Reading aloud needs [Chatterbox Amharic](https://huggingface.co/gabar-tech/chatterbox-amharic) (adapter CC BY-SA 4.0, base model MIT).
+It ran here on Python 3.11. Without a GPU one answer can take about a minute to say, so live use needs one:
+
+```bash
+uv pip install -e ".[speech,voice]"
+hf download gabar-tech/chatterbox-amharic --revision ddaf3dfe40a094d725f28a45132713a68c23849f --local-dir models/voice
+hf download ResembleAI/chatterbox t3_mtl23ls_v3.safetensors s3gen.pt ve.pt conds.pt --revision 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18 --local-dir models/voice-base
+ASSISTANT_HOHE_DIR=models/hohe ASSISTANT_VOICE_DIR=models/voice ASSISTANT_VOICE_BASE_DIR=models/voice-base \
+  uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000
+```
+
+Every clip carries the model's inaudible watermark; leave it in. The model does not mark doubled consonants (gemination).
+
 ## How a message is handled
 
 ```
@@ -40,7 +53,7 @@ speech -> text -> guard -> router -> balance path  -> bank API  -> fixed Amharic
 | Sentences | `replies.py` | Every fixed Amharic sentence, in one file for review |
 | Speech | `adapters/hohe.py` | Speech to text on your own machine; audio is not stored |
 | Listening | `web/index.html` | Records after one tap, stops by itself 1.5 seconds after the customer stops talking |
-| Reading aloud | `spoken.py`, `/api/speak` | Turns amounts into Amharic words, then hands them to a voice model. **No voice model is connected yet**, so the button stays hidden |
+| Reading aloud | `spoken.py`, `adapters/chatterbox.py`, `/api/speak` | Turns amounts into Amharic words, then says them with the voice model. The button stays hidden when no voice is loaded |
 | Audit | `adapters/audit.py` | One line per message: masked text, decision, timings, no balances |
 
 To swap a part, write a class with the same methods as its port in `ports.py` and pass it in `build.py`
@@ -65,8 +78,7 @@ author as the documents, so real customers will do worse. Search choices are in
 - **Real documents and a real balance API.** Thresholds must be set again on the real documents.
 - **Masking.** The audit log hides runs of four or more digits, but not names.
 - **Sessions** live in one server's memory.
-- **A voice model** for reading aloud. Write a class with `speak(text) -> wav` and pass it to `create_app` in
-  `api/app.py`. Check the licence of its base model too, not only of the Amharic version.
+- **Doubled consonants** in the voice: which words to mark, and how to make the voice hold them.
 
 ## Rebuild
 

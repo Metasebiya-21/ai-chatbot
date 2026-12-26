@@ -104,7 +104,8 @@ class Session:
     last_route: Route | None = None
     offered: tuple[Document, ...] = ()  # documents shown as choices, waiting for a tap
     misses: int = 0  # requests in a row that were not understood or not answered
-    spoken: dict[str, str] = field(default_factory=dict)  # reply id -> what to read out, latest few
+    # reply id -> (what to read out, whether it holds the customer's own data), latest few
+    spoken: dict[str, tuple[str, bool]] = field(default_factory=dict)
     seen_at: float = field(default_factory=time.monotonic)
 
 

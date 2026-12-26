@@ -64,12 +64,25 @@ def test_transcribe_without_a_model():
 
 
 def test_speak_reads_out_a_reply_of_this_session_only():
+    Voice.said.clear()
     c = client(voice=Voice())
     mine, other = login(c), login(c, "selam")
     reply = c.post("/api/ask", json={"session_id": mine, "text": "ቀሪ ሂሳቤ ስንት ነው?"}).json()
     heard = c.get("/api/speak", params={"session_id": mine, "reply_id": reply["reply_id"]})
     assert heard.content == b"RIFFvoice" and "አርባ ሁለት ብር" in Voice.said[-1]
+    c.get("/api/speak", params={"session_id": mine, "reply_id": reply["reply_id"]})
+    assert len(Voice.said) == 2  # a balance is never kept for reuse
     assert c.get("/api/speak", params={"session_id": other, "reply_id": reply["reply_id"]}).status_code == 404
+
+
+def test_a_shared_answer_is_made_once():
+    Voice.said.clear()
+    c = client(voice=Voice())
+    for customer in ("dawit", "selam"):
+        s = login(c, customer)
+        reply = c.post("/api/ask", json={"session_id": s, "text": "ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?"}).json()
+        assert c.get("/api/speak", params={"session_id": s, "reply_id": reply["reply_id"]}).status_code == 200
+    assert len(Voice.said) == 1
 
 
 def test_speak_without_a_model():
