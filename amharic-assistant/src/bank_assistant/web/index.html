@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Amharic bank assistant</title>
-<meta name="claude:search" content="A working chat prototype of a bank assistant in Amharic. A person types or speaks a request, gets made-up account balances or an answer from made-up bank documents, and can see how each reply was decided. White chat under a bright yellow header with a daisy. Also called a banking chatbot or conversational banking demo.">
+<meta name="claude:search" content="A working chat prototype of a bank assistant in Amharic. A person types or speaks a request, gets made-up account balances or an answer from made-up bank documents, and can see how each reply was decided. White chat under a bright yellow header with a daisy. Also called a banking chatbot or conversational banking demo. A listen button reads a reply aloud in a computer-made Amharic voice.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="assistant-engine" content="server">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;800&display=swap" rel="stylesheet">
@@ -116,10 +116,21 @@ const serverEngine = {
 const pageEngine = {
   async open() {
     const [{makeAssistant}, core] = await Promise.all([import('./engine.js'), fetch('core.json').then(r => r.json())]);
-    this.local = makeAssistant(core); return {customers: this.local.customers};
+    this.local = makeAssistant(core);
+    // Replies recorded beforehand by scripts/record_demo.py: a page cannot run the voice model.
+    this.voice = await fetch('voice/index.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
+    return {customers: this.local.customers, voice: Object.keys(this.voice).length > 0};
   },
   async start(id) { return this.local.open(id); },
-  async ask(session, text) { return this.local.handle(session, text); },
+  async ask(session, text) {
+    const r = this.local.handle(session, text);
+    return {...r, reply_id: this.voice[[r.text, ...r.accounts.map(a => a.number + a.balance)].join('|')]};
+  },
+  async speech(_, reply) {
+    const r = await fetch(`voice/${reply.reply_id}`);
+    if (!r.ok) throw Object.assign(new Error('speak'), {status: r.status});
+    return new Blob([await r.arrayBuffer()], {type: 'audio/mpeg'});
+  },
 };
 const onServer = document.querySelector('meta[name=assistant-engine]').content === 'server';
 const engine = onServer ? serverEngine : pageEngine;

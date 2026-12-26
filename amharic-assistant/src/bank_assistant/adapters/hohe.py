@@ -32,6 +32,21 @@ class HoheSpeech:
         self._decoder = build_ctcdecoder(labels, str(model_dir / "lm" / "am-5gram.bin"),
                                          alpha=lm["alpha"], beta=lm["beta"])
 
+    def letter_times(self, audio, text: str) -> dict[int, float]:
+        """Seconds at which each letter of `text` is heard in 16 kHz mono samples that say it."""
+        from torchaudio.functional import forced_align, merge_tokens
+
+        tokenizer = self._processor.tokenizer
+        vocab, blank = tokenizer.get_vocab(), tokenizer.pad_token_id
+        known = [(i, vocab["|" if c == " " else c]) for i, c in enumerate(text) if ("|" if c == " " else c) in vocab]
+        inputs = self._processor(audio, sampling_rate=16_000, return_tensors="pt").to(self._device)
+        with self._torch.inference_mode():
+            scores = self._model(**inputs).logits.float().log_softmax(-1).cpu()
+        path, score = forced_align(scores, self._torch.tensor([[t for _, t in known]]), blank=blank)
+        spans = merge_tokens(path[0], score[0].exp(), blank=blank)
+        frame = len(audio) / 16_000 / scores.shape[1]
+        return {i: span.start * frame for (i, _), span in zip(known, spans, strict=True)}
+
     def transcribe(self, wav: bytes) -> Transcript:
         import soundfile
 

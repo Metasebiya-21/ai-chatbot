@@ -3,36 +3,97 @@
 The base model is MIT and the Amharic adapter CC BY-SA 4.0. Its loader, amharic_tts.py, is code that
 comes with the model, so download the pinned version named in the README. Without a GPU it needs about
 seven seconds for each second of speech.
+
+The model has no sign for doubled consonants. For words marked with ፟ this makes the speech once, finds
+each marked consonant in it with the speech recognizer, repeats the sound there for 80 ms, and makes the
+wave again. Writing the letter twice was tried first and added extra syllables.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import io
+import re
 import threading
 from pathlib import Path
 
+from bank_assistant import gemination
+
+RATE = 24_000
+TOKEN = 960  # samples in one speech token, 40 ms
+HOLD = 2  # extra tokens for a doubled consonant
+GAP = RATE * 3 // 20  # between sentences
+
 
 class ChatterboxVoice:
-    def __init__(self, model_dir: Path, base_dir: Path, voice: Path | None = None) -> None:
-        """`voice` is about ten seconds of the speaker to imitate, recorded with their consent.
-        The default is the sample the model's authors ship, from a member of their team."""
+    def __init__(self, model_dir: Path, base_dir: Path, sample: Path | None = None,
+                 aligner=None, doubled: dict[str, str] | None = None) -> None:
+        """`sample` is about ten seconds of the speaker to imitate, recorded with their consent. The
+        default is the one the model's authors ship, from a member of their team. `aligner` needs
+        `letter_times`, as HoheSpeech has; without it, or without `doubled` words, nothing is held."""
         import torch
 
         spec = importlib.util.spec_from_file_location("amharic_tts", model_dir / "amharic_tts.py")
         loader = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(loader)
-        self._torch = torch
+        self._torch, self._aligner, self._doubled = torch, aligner, doubled or {}
         self._lock = threading.Lock()  # the model keeps state while it speaks
         self._tts = loader.load_amharic_tts("cuda" if torch.cuda.is_available() else "cpu", model_dir, base_dir)
-        self._tts.model.prepare_conditionals(str(voice or model_dir / "demo" / "reference.wav"))
+        self._tts.model.prepare_conditionals(str(sample or model_dir / "demo" / "reference.wav"))
+        s3gen = self._tts.model.s3gen
+        self._vocode = s3gen.inference
+        s3gen.inference = self._remember_tokens
+
+    def _remember_tokens(self, speech_tokens, **kwargs):
+        self._tokens = speech_tokens
+        return self._vocode(speech_tokens=speech_tokens, **kwargs)
 
     def speak(self, text: str, seed: int = 7) -> bytes:
+        import numpy as np
         import soundfile
 
+        parts = []
         with self._lock:
-            self._torch.manual_seed(seed)
-            wave = self._tts.generate(text)
+            for sentence in re.findall(r"[^።?]+[።?]?", gemination.mark(text, self._doubled)):
+                if sentence.strip():
+                    parts += [self._sentence(sentence.strip(), seed), np.zeros(GAP, dtype="float32")]
         out = io.BytesIO()
-        soundfile.write(out, wave[0].numpy(), self._tts.sr, format="WAV", subtype="PCM_16")
+        soundfile.write(out, np.concatenate(parts[:-1]), RATE, format="WAV", subtype="PCM_16")
         return out.getvalue()
+
+    def _sentence(self, marked: str, seed: int):
+        plain, held = gemination.split(marked)
+        self._torch.manual_seed(seed)
+        wave = self._tts.generate(plain)[0].numpy().astype("float32")
+        if not held or self._aligner is None:
+            return wave
+        places = self._places(wave, plain, held)
+        tokens = [t for i, t in enumerate(self._tokens.tolist()) for _ in range(1 + HOLD * (i in places))]
+        model = self._tts.model
+        self._torch.manual_seed(seed)
+        with self._torch.inference_mode():
+            longer, _ = self._vocode(speech_tokens=self._torch.tensor(tokens, device=self._tokens.device),
+                                     ref_dict=model.conds.gen)
+        longer = longer.squeeze(0).cpu().numpy()[: (len(tokens) - 1) * TOKEN]  # the last token is noise
+        return model.watermarker.apply_watermark(longer, sample_rate=RATE).astype("float32")
+
+    def _places(self, wave, plain: str, held: list[int]) -> set[int]:
+        """The speech token at the quietest moment between the vowel before each letter and its own."""
+        import torchaudio
+
+        torch = self._torch
+        samples = torch.tensor(wave)
+        times = self._aligner.letter_times(torchaudio.functional.resample(samples, RATE, 16_000).numpy(), plain)
+        step = TOKEN // 8
+        power = torch.stft(samples, 1024, step, 480, torch.hann_window(480), return_complex=True).abs() ** 2
+        hertz = torch.linspace(0, RATE / 2, power.shape[0])
+        vowel = power[(hertz > 400) & (hertz < 3000)].sum(0)  # loud in vowels, quiet in every consonant
+        found = set()
+        for i in held:
+            if i not in times or i - 1 not in times:
+                continue
+            start = int(times[i - 1] * RATE / step) + 4
+            end = max(int((times[i] * RATE + TOKEN) / step) + 4, start + 8)
+            if len(window := vowel[start:end]):
+                found.add((start + int(window.argmin())) // 8)
+        return found

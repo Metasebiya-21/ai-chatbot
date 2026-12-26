@@ -25,7 +25,7 @@ from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.assistant import MAX_CHARS, Assistant
 from bank_assistant.build import build_assistant
 from bank_assistant.models import Session
-from bank_assistant import spoken
+from bank_assistant import gemination, spoken
 from bank_assistant.ports import SpeechToText, TextToSpeech
 from bank_assistant.wire import to_json
 
@@ -78,12 +78,13 @@ def _speech_from_env() -> SpeechToText | None:
     return HoheSpeech(Path(folder))
 
 
-def _voice_from_env() -> TextToSpeech | None:
+def _voice_from_env(speech) -> TextToSpeech | None:
     model, base, sample = (os.getenv(f"ASSISTANT_VOICE_{k}") for k in ("DIR", "BASE_DIR", "SAMPLE"))
     if not (model and base):
         return None
     from bank_assistant.adapters.chatterbox import ChatterboxVoice
-    return ChatterboxVoice(Path(model), Path(base), Path(sample) if sample else None)
+    doubled = gemination.load(ROOT / "data" / "gemination.json")
+    return ChatterboxVoice(Path(model), Path(base), Path(sample) if sample else None, speech, doubled)
 
 
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
@@ -155,7 +156,8 @@ def _default_app() -> FastAPI:
     data = ROOT / "data"
     bank = DemoBank(data / "demo_bank.json")
     audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
-    return create_app(build_assistant(data, bank, audit), bank, _speech_from_env(), _voice_from_env())
+    speech = _speech_from_env()
+    return create_app(build_assistant(data, bank, audit), bank, speech, _voice_from_env(speech))
 
 
 app = _default_app()

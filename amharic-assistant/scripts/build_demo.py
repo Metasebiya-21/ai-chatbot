@@ -36,5 +36,7 @@ switched = page.replace('name="assistant-engine" content="server"', 'name="assis
 assert switched != page
 (DIST / "index.html").write_text(switched, encoding="utf-8")
 shutil.copy(ROOT / "demo" / "engine.js", DIST)
+if (ROOT / "demo" / "voice").exists():
+    shutil.copytree(ROOT / "demo" / "voice", DIST / "voice", ignore=shutil.ignore_patterns("report.json"))
 (DIST / "core.json").write_text(json.dumps(core, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-print(*(f"{p.stat().st_size / 1e6:.2f} MB {p.name}" for p in sorted(DIST.iterdir())), sep="\n")
+print(*(f"{p.stat().st_size / 1e6:.2f} MB {p.name}" for p in sorted(DIST.rglob("*")) if p.is_file()), sep="\n")

@@ -35,7 +35,11 @@ ASSISTANT_HOHE_DIR=models/hohe ASSISTANT_VOICE_DIR=models/voice ASSISTANT_VOICE_
   uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000
 ```
 
-Every clip carries the model's inaudible watermark; leave it in. The model does not mark doubled consonants (gemination).
+Every clip carries the model's inaudible watermark; leave it in.
+
+Amharic spelling does not show doubled consonants, and the model ignores the ፟ mark. `data/gemination.json` lists the
+words to say with one, and `adapters/chatterbox.py` holds those consonants 80 ms longer. This needs the Hohe model too,
+to find the consonant in the sound. The list was written by Claude and needs a native speaker's check.
 
 ## How a message is handled
 
@@ -78,7 +82,7 @@ author as the documents, so real customers will do worse. Search choices are in
 - **Real documents and a real balance API.** Thresholds must be set again on the real documents.
 - **Masking.** The audit log hides runs of four or more digits, but not names.
 - **Sessions** live in one server's memory.
-- **Doubled consonants** in the voice: which words to mark, and how to make the voice hold them.
+- **More doubled consonants**: the list covers what the demo says, not yet every word in the documents.
 
 ## Rebuild
 
@@ -87,6 +91,7 @@ sh scripts/get_data.sh                       # INJONGO, Apache 2.0
 uv pip install -e ".[train]"
 python scripts/train_router.py               # data/router.json
 python scripts/evaluate.py                   # results/evaluation.md
+python scripts/record_demo.py VOICE_DIR VOICE_BASE_DIR HOHE_DIR  # demo/voice, about an hour without a GPU
 python scripts/build_demo.py && python scripts/check_demo.py   # static demo page in dist/
 ```
 
