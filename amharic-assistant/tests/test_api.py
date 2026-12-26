@@ -17,9 +17,17 @@ class Speech:
         return Transcript("ቀሪ ሂሳቤ ስንት ነው")
 
 
-def client(speech=None):
+class Voice:
+    said = []
+
+    def speak(self, text):
+        self.said.append(text)
+        return b"RIFFvoice"
+
+
+def client(speech=None, voice=None):
     bank = DemoBank(DATA / "demo_bank.json")
-    return TestClient(api.create_app(build_assistant(DATA, bank, MemoryAudit()), bank, speech))
+    return TestClient(api.create_app(build_assistant(DATA, bank, MemoryAudit()), bank, speech, voice))
 
 
 def login(c, customer="dawit"):
@@ -53,3 +61,19 @@ def test_transcribe(body, status):
 def test_transcribe_without_a_model():
     c = client()
     assert c.post(f"/api/transcribe?session_id={login(c)}", content=b"RIFF").status_code == 503
+
+
+def test_speak_reads_out_a_reply_of_this_session_only():
+    c = client(voice=Voice())
+    mine, other = login(c), login(c, "selam")
+    reply = c.post("/api/ask", json={"session_id": mine, "text": "ቀሪ ሂሳቤ ስንት ነው?"}).json()
+    heard = c.get("/api/speak", params={"session_id": mine, "reply_id": reply["reply_id"]})
+    assert heard.content == b"RIFFvoice" and "አርባ ሁለት ብር" in Voice.said[-1]
+    assert c.get("/api/speak", params={"session_id": other, "reply_id": reply["reply_id"]}).status_code == 404
+
+
+def test_speak_without_a_model():
+    c = client()
+    s = login(c)
+    reply = c.post("/api/ask", json={"session_id": s, "text": "ሰላም"}).json()
+    assert c.get("/api/speak", params={"session_id": s, "reply_id": reply["reply_id"]}).status_code == 503

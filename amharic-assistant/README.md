@@ -39,6 +39,8 @@ speech -> text -> guard -> router -> balance path  -> bank API  -> fixed Amharic
 | Question path | `search.py` | Finds one document and quotes it, or offers the closest ones to tap |
 | Sentences | `replies.py` | Every fixed Amharic sentence, in one file for review |
 | Speech | `adapters/hohe.py` | Speech to text on your own machine; audio is not stored |
+| Listening | `web/index.html` | Records after one tap, stops by itself 1.5 seconds after the customer stops talking |
+| Reading aloud | `spoken.py`, `/api/speak` | Turns amounts into Amharic words, then hands them to a voice model. **No voice model is connected yet**, so the button stays hidden |
 | Audit | `adapters/audit.py` | One line per message: masked text, decision, timings, no balances |
 
 To swap a part, write a class with the same methods as its port in `ports.py` and pass it in `build.py`
@@ -63,7 +65,8 @@ author as the documents, so real customers will do worse. Search choices are in
 - **Real documents and a real balance API.** Thresholds must be set again on the real documents.
 - **Masking.** The audit log hides runs of four or more digits, but not names.
 - **Sessions** live in one server's memory.
-- **Spoken replies** are not built.
+- **A voice model** for reading aloud. Write a class with `speak(text) -> wav` and pass it to `create_app` in
+  `api/app.py`. Check the licence of its base model too, not only of the Amharic version.
 
 ## Rebuild
 

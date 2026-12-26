@@ -53,6 +53,10 @@ aside h3{font-size:14px;margin:16px 0 6px}
 #try div{display:grid;gap:6px}#try button{background:var(--bg);font-size:15px}
 #load{align-self:center;margin:auto;text-align:center;width:min(320px,90%)}
 progress{width:100%;height:12px;accent-color:#e3b200}
+.say{min-height:44px;border:2px solid var(--line);background:none;border-radius:22px;padding:4px 16px;margin-top:8px}
+.say:hover{border-color:var(--ink)}.say[aria-pressed=true]{background:var(--sun);color:var(--sunink);border-color:var(--sunink)}
+#level{height:6px;margin:0 16px;border-radius:3px;background:var(--field);overflow:hidden}#level i{display:block;height:100%;width:0;background:#e3b200}
+#auto{display:flex;align-items:center;gap:8px;padding:8px 16px 0;font-size:14px;min-height:44px}#auto input{width:20px;height:20px;accent-color:#12372a}
 @media(min-width:900px){main{grid-template-columns:minmax(0,1fr) 360px}aside{display:block}}
 @media(max-width:420px){header svg{width:44px;height:44px}h1{font-size:20px}header p{display:none}}
 [hidden]{display:none!important}
@@ -67,12 +71,14 @@ progress{width:100%;height:12px;accent-color:#e3b200}
 <main>
   <section id="chat" aria-label="Chat">
     <div id="log" role="log" aria-live="polite"><div id="load" lang="en"><p id="loadtext">Starting the assistant…</p><progress id="bar" max="1"></progress></div></div>
+    <label id="auto" hidden><input id="autoread" type="checkbox">መልሶችን በድምፅ አንብብ</label>
+    <div id="level" hidden><i></i></div>
     <form id="form">
       <input id="text" autocomplete="off" maxlength="600" placeholder="ጥያቄዎን ይጻፉ" aria-label="ጥያቄዎን ይጻፉ" disabled>
       <button id="mic" type="button" aria-label="በድምፅ ይጠይቁ" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button id="send" aria-label="ላክ" disabled><svg viewBox="0 0 24 24"><path d="M12 20V5M5 11l7-7 7 7"/></svg></button>
     </form>
-    <p id="note" lang="en" role="status">Made-up data only. Do not type real account details.</p>
+    <p id="note" role="status">Made-up data only. Do not type real account details.</p>
   </section>
   <aside lang="en">
     <h2>Try these requests</h2>
@@ -101,6 +107,11 @@ const serverEngine = {
   async open() { return (await fetch('api/demo')).json(); },
   start: async id => (await post('api/session', {customer_id: id})).session_id,
   ask: (session_id, text) => post('api/ask', {session_id, text}),
+  async speech(session_id, reply) {
+    const r = await fetch(`api/speak?${new URLSearchParams({session_id, reply_id: reply.reply_id})}`);
+    if (!r.ok) throw Object.assign(new Error('speak'), {status: r.status});
+    return r.blob();
+  },
 };
 const pageEngine = {
   async open() {
@@ -136,6 +147,11 @@ function draw(r) {
     row.append(b); box.append(row);
   }
   if (r.options.length) box.append(optionRow(r.options));
+  if (voiceOn && r.reply_id) {
+    const b = el('button', 'say', 'አዳምጥ'); b.type = 'button'; b.setAttribute('aria-pressed', false);
+    b.onclick = () => player.toggle(r, b); box.append(b);
+    if ($('autoread').checked) b.click();
+  }
   const why = el('details', 'why'), dl = el('dl'); why.lang = 'en';
   why.append(el('summary', '', 'How it decided'), dl);
   for (const {step, ms: _, ...rest} of r.trace)
@@ -143,11 +159,29 @@ function draw(r) {
   box.append(why); add(box);
 }
 
+// ---------- reading aloud: one reply at a time, only when asked or when the box is ticked ----------
+let voiceOn = false;
+const player = {
+  audio: new Audio(), button: null, turn: 0,
+  stop() { this.turn++; this.audio.pause(); if (this.button) { this.button.textContent = 'አዳምጥ'; this.button.setAttribute('aria-pressed', false); } this.button = null; },
+  async toggle(reply, button) {
+    if (this.button === button) return this.stop();
+    this.stop(); const turn = this.turn; this.button = button;
+    button.setAttribute('aria-pressed', true); button.textContent = 'በመዘጋጀት ላይ…';
+    try {
+      reply.audio ??= URL.createObjectURL(await engine.speech(session, reply));  // asked for once, then kept
+      if (turn !== this.turn) return;  // stopped, or another reply was chosen, while it was being made
+      this.audio.src = reply.audio; button.textContent = 'አቁም'; this.audio.onended = () => this.stop(); await this.audio.play();
+    } catch { if (turn === this.turn) { this.stop(); $('note').textContent = 'This reply could not be read aloud.'; } }
+  },
+};
+
 let session = null, busy = false;
 const setBusy = on => { busy = on; $('send').disabled = $('text').disabled = on || !session; };
 async function send(text) {
   text = text.trim();
   if (!text || busy || !session) return;
+  player.stop();
   add(el('div', 'turn me', text)); $('text').value = ''; setBusy(true);
   try { draw(await engine.ask(session, text)); }
   catch (e) {
@@ -158,13 +192,14 @@ async function send(text) {
 }
 async function login() {
   session = await engine.start($('customer').value);
-  $('log').replaceChildren(); setBusy(false);
+  player.stop(); $('log').replaceChildren(); setBusy(false);
   draw({kind: 'greeting', text: 'ሰላም! ቀሪ ሂሳብዎን ላሳይዎት ወይም ስለ ባንኩ አገልግሎት ጥያቄዎን ልመልስ እችላለሁ።', accounts: [], trace: [],
         options: [TRY[0][1][0], TRY[1][1][0], TRY[1][1][2]].map(t => ({label: t, say: t}))});
   $('log').querySelector('.why').remove();
 }
 $('form').onsubmit = e => { e.preventDefault(); send($('text').value); };
 $('customer').onchange = login;
+$('autoread').onchange = e => { if (!e.target.checked) player.stop(); };
 for (const [title, items] of TRY) {
   const box = el('div'); for (const t of items) { const b = el('button', '', t); b.type = 'button'; b.lang = 'am'; b.onclick = () => send(t); box.append(b); }
   $('try').append(el('h3', '', title), box);
@@ -195,22 +230,38 @@ function wav(samples, rate) {
   return v.buffer;
 }
 function modelVoice() {  // records here, transcribes with the model on the server
+  const QUIET_MS = 1500, LONGEST_MS = 30000;
   let rec = null; $('mic').hidden = false;
   $('mic').onclick = async () => {
     if (rec) return rec.stop();
+    if (busy) return;
+    player.stop();  // so the microphone does not hear the assistant
     let stream; try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); } catch { return micOff('The microphone is blocked. Please type instead.'); }
-    const parts = []; rec = new MediaRecorder(stream); const stop = setTimeout(() => rec?.stop(), 30000);
-    rec.ondataavailable = e => parts.push(e.data);
+    const parts = [], ctx = new AudioContext(), meter = ctx.createAnalyser(), wave = new Float32Array(meter.fftSize);
+    ctx.createMediaStreamSource(stream).connect(meter);
+    // The first 300 ms set the room's own noise level; speech must be clearly louder than that.
+    const began = performance.now(); let floor = 0.004, spoke = false, last = began;
+    const watch = setInterval(() => {
+      meter.getFloatTimeDomainData(wave); const now = performance.now(), loud = Math.sqrt(wave.reduce((a, x) => a + x * x, 0) / wave.length);
+      $('level').firstElementChild.style.width = Math.min(100, loud * 600) + '%';
+      if (now - began < 300) floor = Math.max(floor, Math.min(loud, 0.02));
+      else if (loud > floor * 2.5) { spoke = true; last = now; }
+      if (rec && ((spoke && now - last > QUIET_MS) || now - began > LONGEST_MS)) rec.stop();
+    }, 50);
+    rec = new MediaRecorder(stream); rec.ondataavailable = e => parts.push(e.data);
     rec.onstop = async () => {
-      clearTimeout(stop); rec = null; pressed(false); stream.getTracks().forEach(t => t.stop()); $('note').textContent = 'Turning speech into text…';
+      clearInterval(watch); ctx.close(); rec = null; pressed(false); $('level').hidden = true; stream.getTracks().forEach(t => t.stop());
+      if (!spoke) { $('note').textContent = 'ምንም አልሰማሁም። እባክዎ እንደገና ይሞክሩ።'; return; }
+      $('note').textContent = 'ድምፅዎን ወደ ጽሑፍ እየቀየርኩ ነው…'; $('mic').disabled = true;
       try {
         const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await new Blob(parts).arrayBuffer());
         const r = await fetch(`api/transcribe?session_id=${encodeURIComponent(session)}`, {method: 'POST', body: wav(audio.getChannelData(0), 16000)});
         if (!r.ok) throw r.status;
-        const {text} = await r.json(); $('note').textContent = text ? '' : 'Nothing was heard. Please try again.'; if (text) send(text);
-      } catch { $('note').textContent = 'The recording could not be read. Please try again or type.'; }
+        const {text} = await r.json(); $('note').textContent = text ? '' : 'ምንም አልሰማሁም። እባክዎ እንደገና ይሞክሩ።'; if (text) await send(text);
+      } catch { $('note').textContent = 'ድምፁን ማንበብ አልቻልኩም። እንደገና ይሞክሩ ወይም ይጻፉ።'; }
+      $('mic').disabled = false;
     };
-    rec.start(); pressed(true); $('note').textContent = 'Listening… tap again to stop.';
+    rec.start(); pressed(true); $('level').hidden = false; $('note').textContent = 'እየሰማሁ ነው… ሲጨርሱ በራሱ ያቆማል።';
   };
 }
 
@@ -219,6 +270,7 @@ try {
   const info = await engine.open();
   for (const c of info.customers) { const o = el('option', '', `${c.name} · ${c.about}`); o.value = c.id; $('customer').append(o); }
   $('customer').disabled = false;
+  voiceOn = Boolean(info.voice); $('auto').hidden = !voiceOn;
   await login();
   if (!onServer) browserVoice(); else if (info.speech) modelVoice();
 } catch (e) {

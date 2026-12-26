@@ -41,5 +41,11 @@ class SpeechToText(Protocol):
     def transcribe(self, wav: bytes) -> Transcript: ...
 
 
+class TextToSpeech(Protocol):
+    """Gets text with every number already in words (see spoken.py). Returns a WAV file."""
+
+    def speak(self, text: str) -> bytes: ...
+
+
 class AuditLog(Protocol):
     def record(self, entry: dict[str, Any]) -> None: ...
