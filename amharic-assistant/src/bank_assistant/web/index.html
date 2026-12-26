@@ -28,12 +28,12 @@ main{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
 #log{overflow-y:auto;padding:20px 16px;display:flex;flex-direction:column;gap:14px;overscroll-behavior:contain}
 .turn{max-width:min(620px,92%)}
 .me{align-self:flex-end;background:var(--mine);color:var(--mineink);padding:9px 16px;border-radius:20px 20px 4px 20px;overflow-wrap:anywhere}
-.bot>p{margin:0;background:var(--field);padding:11px 16px;border-radius:4px 20px 20px 20px;overflow-wrap:anywhere}
-.refused>p,.unavailable>p{box-shadow:inset 0 0 0 2px var(--alert)}
+.bot>p:not(.src){margin:0;background:var(--field);padding:11px 16px;border-radius:4px 20px 20px 20px;overflow-wrap:anywhere}
+.refused>p:not(.src),.unavailable>p{box-shadow:inset 0 0 0 2px var(--alert)}
 .acct{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 16px;padding:11px 16px;margin-top:6px;background:var(--sun);color:var(--sunink);border-radius:12px}
 .acct b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
 .acct small{display:block;font-size:13px}
-.src{font-size:13px;color:var(--soft);margin:6px 16px 0}
+.bot>.src{font-size:13px;color:var(--soft);margin:6px 16px 0}
 .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .opts button,#try button{min-height:44px;border:2px solid var(--line);background:none;border-radius:22px;padding:6px 16px;text-align:start}
 .opts button:hover,#try button:hover{border-color:var(--ink)}
