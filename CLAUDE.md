@@ -1,0 +1,159 @@
+# CLAUDE.md
+
+Guidance for Claude Code in this repository. It holds two separate Python projects that share no code.
+
+| Project | Where | What it is |
+|---|---|---|
+| Composite RAG | root: `src/ai_chatbot`, `scripts`, `tests` | English multi-hop question answering on HotpotQA. **Reference only: do not change it unless asked** |
+| Amharic bank assistant | `amharic-assistant/` | Proof of concept: bank questions and balances in Amharic, typed or spoken. Current work happens here |
+
+Each has its own `pyproject.toml`, environment and tests. Run commands from the project's own folder.
+
+## Rules
+
+- **Leave `main` alone.** Work on the prototype branch.
+- **This repository is public.** Commit no real customer data, bank names, internal documents or keys. All bank
+  data here is made up; keep it that way.
+- **Amharic is the default language** of everything a customer sees or hears. The notes around the demo, the code
+  and the docs are in English.
+- Amharic text written by Claude has not been checked by a native speaker. Say so when you add or change any.
+- Real customer data must stay in Ethiopia: never add a call that sends customer text or audio to an outside service.
+
+## Amharic bank assistant
+
+```bash
+cd amharic-assistant
+uv venv && uv pip install -e ".[dev]"
+uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000   # http://localhost:8000
+uv run --no-sync pytest                                           # about 2 seconds, no models needed
+uv run --no-sync pytest tests/test_assistant.py -k balance        # a few tests
+```
+
+Without models it runs as a typed chat. Model downloads and pinned versions for speech and reading aloud are in
+`amharic-assistant/README.md`.
+
+### How it runs
+
+At start, `api/app.py` loads `data/documents.json`, `data/router.json` and `data/demo_bank.json`, wires the
+`Assistant` in `build.py`, and loads the speech and voice models only if their variables are set. Everything else is
+standard-library Python, so the typed chat starts in a moment.
+
+One turn in the browser:
+
+1. The screen (`web/index.html`) calls `GET /api/demo` for the made-up customers and which models are loaded, then
+   `POST /api/session` with the chosen customer. This stands in for the bank app's login.
+2. **Typed:** the text goes to `POST /api/ask`. **Spoken:** one tap records until 1.5 seconds of quiet (30 seconds at
+   most), the page converts it to 16 kHz mono WAV, `POST /api/transcribe` returns the text, and the page then sends
+   that text to `/api/ask` like typed text. Audio is never stored.
+3. `Assistant.handle` returns a `Reply`; `wire.py` turns it into JSON with the text, accounts, source, options to tap
+   and the trace that the screen shows under "How it decided".
+4. **Read aloud:** `GET /api/speak` takes the reply's id, never text, so nobody can make the voice say something else.
+   Audio without a balance is cached for all customers; audio with a balance never is.
+
+Sessions live in memory, end after 15 minutes without a message, and keep the last 20 replies for reading aloud.
+
+| Variable | Effect |
+|---|---|
+| `ASSISTANT_HOHE_DIR` | Hohe speech-to-text model folder |
+| `ASSISTANT_VOICE_DIR`, `ASSISTANT_VOICE_BASE_DIR` | Chatterbox Amharic adapter and its base model; both are needed |
+| `ASSISTANT_VOICE_SAMPLE` | WAV of the speaker to imitate, recorded with their consent. Default: the sample shipped with the model |
+| `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
+
+### How it decides
+
+`Assistant._reply` in `assistant.py` owns the order. There is no LLM.
+
+```
+text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed Amharic sentence
+                                          -> "not yet" for transfer, card, bill, spending
+                                          -> question path -> documents -> the document's own words
+```
+
+1. **Guard:** stops empty text, text over 500 characters, and a PIN or password typed into the chat.
+2. **Tapped option:** if the text is the title of a document just offered, answer from that document.
+3. **Router** (`router.py`): TF-IDF over stemmed words, word pairs and 2 to 4 letter groups, with logistic regression
+   weights in `data/router.json`. Nine routes: `balance`, `question`, `transfer`, `card`, `spending`, `bill`, `human`,
+   `greeting`, `other`. A short message naming an account right after a balance ("የቁጠባውስ?") stays on the balance path.
+4. **Balance path** (`balances.py`): refuses another person's account, works out which kind of account is meant, and
+   reads it from the bank. It replies with fixed sentences and says so when the bank's system is down.
+5. **Question path** (`search.py`): BM25 over stems and three-letter groups, on `public` documents only. The top
+   document is quoted if it scores well and clearly beats the second. Otherwise the closest titles are offered to tap,
+   or the assistant says it found no answer. An unsure route also comes here, because reading a document is harmless.
+6. **Handoff:** after two requests in a row that it could not answer, it offers bank staff.
+7. **Audit:** one JSON line per message, with every step and its time.
+
+The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.6, `ANSWER_SCORE` 0.25,
+`CHOICE_SCORE` 0.1, `ANSWER_MARGIN` 0.85.
+
+### How speech works
+
+- **Hohe** (`adapters/hohe.py`): a CTC model plus a 5-gram language model. `letter_times` also says when each letter is
+  heard, which the voice needs. It writes numbers as words and gives no confidence score.
+- **What to say** (`spoken.py`): every number becomes Amharic words, and balances are read from the account figures, not
+  from the sentence on the screen. The voice model must never see digits.
+- **Chatterbox** (`adapters/chatterbox.py`): speaks one sentence at a time. It ignores the doubled-consonant mark ፟, so
+  for words in `data/gemination.json` the adapter makes the speech once, finds each marked consonant with
+  `letter_times`, repeats the sound there for 80 ms, and makes the wave again. Without Hohe nothing is held. Writing the
+  letter twice was tried and added extra syllables.
+- Without a GPU, Hohe takes about 2 to 6 seconds a clip, and Chatterbox about 50 seconds for one balance.
+- The voice model adds an inaudible watermark to its audio. Leave it in.
+
+### Files
+
+| File, in `src/bank_assistant/` | Role |
+|---|---|
+| `assistant.py` | The order of decisions. Start here |
+| `ports.py` | A Protocol for each replaceable part. To swap a model or the bank API, write an adapter and wire it in `build.py` (speech and voice: `api/app.py`) |
+| `models.py` | Data shared by every part: `Route`, `ReplyKind`, `Reply`, `Session`, `Trace` |
+| `replies.py` | Every fixed Amharic sentence. New ones go here, not in the logic |
+| `amharic.py` | Folds letters that sound the same, stems words, masks numbers for the log |
+| `adapters/` | Hohe, Chatterbox, the made-up bank, the audit log |
+| `web/index.html` | The whole screen |
+
+Outside `src/`: `demo/engine.js` is a JavaScript copy of the rules, so the demo page works with no server. Its replies
+are read aloud from clips recorded in `demo/voice/`. `data/questions_eval.json` holds the made-up test questions.
+
+### Things that must stay true
+
+- **It reads and never writes.** `BankAccounts` has no method that changes an account. Transfers, payments and
+  card blocks are recognised and declined.
+- **It does not act on a guess.** Below `ROUTE_CONFIDENCE` it does not act on the route; it tries the documents or asks.
+- **Balances come only from the bank API**, and answers quote the document. A number that is not in the document
+  is rejected.
+- **The audit log holds no balances**, only a hash of the session id, and only masked text. Names are not masked yet.
+- Tune thresholds on the `dev` sets, never on the `test` sets.
+- **Only for a demo:** choosing a customer instead of logging in. In a real app the customer id must come from the login
+  token.
+
+### After you change something
+
+| Changed | Also do, in `amharic-assistant/` |
+|---|---|
+| Rules, replies, documents or thresholds | Copy any new logic into `demo/engine.js`, then `python scripts/build_demo.py && python scripts/check_demo.py`. It must report `0 different` |
+| `amharic.py` or `router.features` | `python scripts/train_router.py`, then `python scripts/evaluate.py` |
+| Routing or search | `python scripts/evaluate.py`, and compare `results/evaluation.md` with the version before |
+| A reply that the demo reads aloud, or `gemination.json` | `python scripts/record_demo.py ...`: needs the models, up to an hour without a GPU. Until then a changed reply has no listen button |
+
+Training, evaluation and `check_demo.py` need `sh scripts/get_data.sh` first; training also needs the `train` extra,
+and `check_demo.py` needs Node.
+
+## Composite RAG
+
+```bash
+uv sync
+uv run pytest tests     # name the folder: a bare `pytest` here also collects amharic-assistant/ and fails
+uv run uvicorn ai_chatbot.api.http.app:app --port 8000   # needs .env and an OpenAI-compatible LLM, such as Ollama
+```
+
+`Orchestrator.run` in `src/ai_chatbot/rag/pipeline.py` owns the control flow over one `RAGState`:
+
+1. **Plan** (`planner.py`): `SINGLE`, `PARALLEL` or `CHAINED` retrieval, with sub-queries.
+2. **Execute** (`executor.py`): run each branch. A cross-encoder (`grader.py`) grades what was retrieved; a poor result
+   is retried with BM25 and a rewritten query.
+3. **Generate:** one short answer from the numbered passages.
+4. **Verify** (`verifier.py`): an NLI model checks that the evidence supports the answer. If not, the orchestrator moves
+   to a stronger strategy, and answers "I don't know" when none is left.
+
+`systems.py` wires six versions, from `baseline` to `composite`; `API_SYSTEM` in `.env` picks the one served at
+`POST /ask`. `rag/ports.py` defines the parts. Only a `Generator` may call the LLM, and each call is charged to the
+question's budget (`LLM_BUDGET`). Design: `docs/architecture.md`. Results: `results/ablation.md`.
