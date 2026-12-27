@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-Guidance for Claude Code in this repository. It holds two separate Python projects that share no code.
+Guidance for Claude Code in this repository. For the models and the design of the Amharic assistant see
+[ARCHITECTURE.md](ARCHITECTURE.md). The repository holds two separate Python projects that share no code.
 
 | Project | Where | What it is |
 |---|---|---|

@@ -4,7 +4,7 @@ The base model is MIT and the Amharic adapter CC BY-SA 4.0. Its loader, amharic_
 comes with the model, so download the pinned version named in the README. Without a GPU it needs about
 seven seconds for each second of speech.
 
-The model has no sign for doubled consonants. For words marked with ፟ this makes the speech once, finds
+The model was not trained on the mark for doubled consonants. For words marked with ፟ this makes the speech once, finds
 each marked consonant in it with the speech recognizer, repeats the sound there for 80 ms, and makes the
 wave again. Writing the letter twice was tried first and added extra syllables.
 """
