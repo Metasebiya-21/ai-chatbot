@@ -53,6 +53,10 @@ YES = re.compile(r"(?:አዎ|እሺ|አረጋግጥ|አረጋግጣለሁ|ላክ
 BARE_YES = re.compile(r"(?:(?:አዎ|አዎን|እሺ|ኦኬ|በቃ|ላክ|ላኪ|ላኩ|ላከው|ላኪው|ላክልኝ|ላኪልኝ|ይላክ|ክፈል|ክፈይ|ክፈለው|ክፈልልኝ|ይከፈል|አረጋግጥ|አረጋግጣለሁ|ቀጥል|ትክክል ነው)(?:[\s፣,።.!]+|$))+")
 # "Send Abebe 150 birr" while the chat model fills in airtime: it names someone else and an amount, so it is a new order.
 NEW_ORDER = re.compile(r"(?=.*\d)(?!.*(?:ካርድ|ኤርታይም|የአየር ሰዓት|ለራሴ|ለኔ|ለእኔ))(?=.*(?:^|\s)[ለየ]\S+\s).*(?:^|\s)(?:ላክ|ላኪ|ላኩ|አስተላልፍ|አስተላልፊ|ክፈል|ክፈይ|ክፈሉ)(?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
+# "Top up 50 birr of airtime": the chat model or its own code makes the card, and the transfer graph has nothing to read.
+AIRTIME = re.compile(r"(?=.*(?:ካርድ|የአየር ሰዓት|ኤርታይም)).*(?:^|\s)ሙ[ላይ](?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
+# "My name is ...": a greeting, although the router does not know the name.
+MY_NAME = re.compile(r"(?:ሰላም[\s፣,]+)?(?:እኔ\s+)?(?:ስሜ\s+(?!ማን|ምን|ስህተት|የተሳሳተ|ትክክል)\S+(?:\s+\S+)?\s+ነው|(?!ማን|ምን)\S+(?:\s+\S+)?\s+እባላለሁ)[\s።.!]*")
 CHANGE = re.compile(r"(?:^|\s)አይ(?:\W|$)|ሳይሆን|ተሳስ|ማለቴ|አይደለም|ይሁን|ቀይር")
 WAITS = re.compile(r"[?？]|ወይስ|ይንገሩኝ|ያስገቡ")
 OVER = re.compile(r"ተሰር[ዟዞዝ]|ሌላ\s+(?:ምን|ነገር|የም)")
@@ -114,6 +118,8 @@ class Assistant:
             return text  # the open question already says what the answer is about
         words = tokens(text)
         if not words or self._points_back(session, text) in (memory.SAID, memory.NEW_WORD) or not (len(words) <= 4 or REFERS.search(text)):
+            return text
+        if self._reader and (MY_NAME.fullmatch(text) or AIRTIME.search(text)):
             return text
         if any(fold(d.title) == fold(text) for d in session.offered) or self._grader and self._grader.named(text):
             return text
@@ -347,6 +353,11 @@ class Assistant:
                 return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=self.start)
             if self._continues_balance(session, text, route, sure):
                 route, sure, d["follow_up"] = Route.BALANCE, True, True
+        airtime = self._reader and AIRTIME.search(text) and not ASKS.search(text) and not DONE.search(text)
+        if airtime:
+            route, sure, d["found"] = Route.BILL, True, "airtime"
+        elif self._reader and MY_NAME.fullmatch(text):
+            route, sure, d["found"] = Route.GREETING, True, "a name"
         unclear = not sure or route is Route.OTHER and len(tokens(text)) <= SHORT
         if (self._reader and unclear and not any(p.search(text) for p in (DONE, TOLD, ASKS)) and not self._model_asked(session)
                 and (guess := self._guess(text, trace))):
@@ -363,7 +374,7 @@ class Assistant:
             if near:
                 session.offered = near
                 return Reply(ReplyKind.UNSURE, replies.NOT_SURE, options=(*_choices(near), replies.SPECIALIST))
-        if (self._reader and not DONE.search(text) and route in (Route.TRANSFER, Route.BILL) and (sure or _orders(text)) and not session.open_request
+        if (self._reader and not airtime and not DONE.search(text) and route in (Route.TRANSFER, Route.BILL) and (sure or _orders(text)) and not session.open_request
                 and (step := self._start_task(session, text, trace))):
             return step
         if sure and route in replies.LATER:

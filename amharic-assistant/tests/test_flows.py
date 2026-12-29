@@ -258,3 +258,21 @@ def test_a_bare_transfer_request_gets_the_first_question_without_the_model(monke
     monkeypatch.setattr(Reads, "read", lambda *_: pytest.fail("nothing to read here"))
     chat = Chat(talker=Reads(), reader=Reads())
     assert chat("ትራንስፈር አድርግ").text == replies.ASK["recipient"]
+
+
+@pytest.mark.parametrize("text", ["ለራሴ የ50 ብር ካርድ ሙላልኝ", "ለአበበ የ50 ብር ካርድ ሙላ"])
+def test_airtime_goes_straight_to_the_model_without_reading_or_guessing(text):
+    model = Reads()
+    model.read = model.guess = lambda *a: pytest.fail("a slow step that airtime does not need")
+    Chat(talker=model, reader=model)(text)
+    assert [t for t, _ in model.heard] == [text]
+
+
+@pytest.mark.parametrize("text, name", [("ስሜ ሄኖክ ነው", True), ("ሄኖክ እባላለሁ", True), ("ስሜ ማን ነው?", False), ("ስሜ የተሳሳተ ነው", False)])
+def test_a_customer_who_says_their_name_is_greeted(text, name):
+    from bank_assistant.assistant import MY_NAME
+    assert bool(MY_NAME.fullmatch(text)) is name
+    if name:
+        model = Reads()
+        Chat(talker=model, reader=model)(text)
+        assert [t for t, _ in model.heard] == [text]

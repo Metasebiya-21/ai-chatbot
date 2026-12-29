@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import importlib
+import inspect
 import json
 import math
 import re
@@ -484,6 +485,18 @@ class SwitchedAdvice:
             advice.grade_b = lambda question, entry, answer: 1.0
         self._graded, self._ungraded = advice, copy.copy(advice)
         self._ungraded.grade_a = lambda question, entry: 1.0
+
+    @classmethod
+    def made_by(cls, make: Callable, complete, judge, grader_a: bool, grader_b: bool, nli=None) -> "SwitchedAdvice":
+        """A file whose make() takes the NLI model uses it for both graders itself. For an older one it is put in here."""
+        if "entail" in inspect.signature(make).parameters:
+            entail = (lambda premise, statement: nli.follows(statement, premise)) if nli else None
+            return cls(make(complete, judge, entail), grader_a, grader_b)
+        return cls(make(complete, judge), grader_a, grader_b, nli)
+
+    def warm_up(self) -> None:
+        """The model reads the list of advice topics, which takes a while without a GPU."""
+        self._ungraded.find("ሰላም")
 
     def advise(self, question: str, grade: bool | None = None) -> dict | None:
         grade = self._grader_a if grade is None else grade

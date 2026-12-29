@@ -177,11 +177,18 @@ def _talker_from_env():
     return GemmaTalker(Path(folder))
 
 
-def _advice_module(talker):
-    """A Python file with Advice(complete, judge, entries) and make(complete, judge). It uses the running chat model."""
+def _advice_modules(talker):
+    """Python files that use the running chat model: the advice, with make(complete, judge) or make(complete, judge, entail),
+    and the grader for documents, with Advice(complete, judge, entries). The second is documents_grader.py beside the
+    first if it exists, because advice and documents can need different graders."""
     if not (talker and (file := os.getenv("ASSISTANT_ADVICE_FILE"))):
-        return None
-    spec = importlib.util.spec_from_file_location("assistant_advice", file)
+        return None, None
+    advice, other = _python_file(Path(file)), Path(file).with_name("documents_grader.py")
+    return advice, _python_file(other) if other.exists() else advice
+
+
+def _python_file(file: Path):
+    spec = importlib.util.spec_from_file_location(f"assistant_{file.stem}", file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -303,20 +310,21 @@ def _default_app() -> FastAPI:
     talker = _talker_from_env()
     documents = os.getenv("ASSISTANT_DOCUMENTS")
     adviser = grader = switches = checks = None
-    if advice := _advice_module(talker):
+    advice, documents_grader = _advice_modules(talker)
+    if advice:
         from bank_assistant.adapters.gemma import GradedDocuments, SwitchedAdvice
         grader_a, grader_b = _switched_on("ASSISTANT_GRADER_A", "off"), _switched_on("ASSISTANT_GRADER_B", "on")
-        adviser = SwitchedAdvice(advice.make(talker.complete, talker.judge), grader_a, grader_b, _nli_from_env() if grader_b else None)
+        adviser = SwitchedAdvice.made_by(advice.make, talker.complete, talker.judge, grader_a, grader_b, _nli_from_env())
         switches = {"advice": grader_a}
         if documents:  # the made-up documents are few, and the word search was tuned on them
             checks = _switched_on("ASSISTANT_CHECK_ANSWER", "off")
-            grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge), grades=grader_a,
+            grader = partial(GradedDocuments, partial(documents_grader.Advice, talker.complete, talker.judge), grades=grader_a,
                              judge=talker.judge, complete=talker.complete, checks_answer=checks)
             switches = {"documents": grader_a, **switches}
     assistant = build_assistant(data, bank, audit, talker=talker, reader=talker, adviser=adviser, grader=grader,
                                 documents_file=Path(documents) if documents else None)
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
-                      switches, checks, [m.warm_up for m in (talker, assistant.grader) if m])
+                      switches, checks, [m.warm_up for m in (talker, assistant.grader, adviser) if m])
 
 
 app = _default_app()

@@ -65,6 +65,21 @@ if [ -n "$spoken" ] && { [ ! -d "$P/clips" ] || [ "$spoken" -nt "$P/clips/index.
   rm -rf "$P/new-clips"
 fi
 
+# Newer money advice, in a small file of its own as well.
+newer=$(ls -td "$HOME"/Downloads/*advice-update* 2>/dev/null | head -1 || true)
+if [ -n "$newer" ] && [ "$newer" -nt "$P/advice.py" ]; then
+  rm -rf "$P/new-advice"; mkdir -p "$P/new-advice"
+  if [ -f "$newer" ]; then unzip -qo "$newer" -d "$P/new-advice" || true; else cp -R "$newer"/. "$P/new-advice"/ || true; fi
+  found=$(find "$P/new-advice" -name advice.py -not -path '*/__MACOSX/*' | head -1 || true)
+  if [ -n "$found" ] && [ -f "$(dirname "$found")/advice-entries-draft.json" ] && [ -f "$(dirname "$found")/documents_grader.py" ]; then
+    cp "$(dirname "$found")"/{advice-entries-draft.json,documents_grader.py,advice.py} "$P"/; touch "$P/advice.py"
+    echo "Money advice updated from $newer"
+  else
+    echo "$newer could not be used, so the money advice stays as it was. Download it again."
+  fi
+  rm -rf "$P/new-advice"
+fi
+
 # ---------- is this computer able to run it? ----------
 if [ "$(uname -s)" = Darwin ]; then
   version=$(sw_vers -productVersion); major=${version%%.*}; rest=${version#*.}; minor=${rest%%.*}

@@ -447,3 +447,20 @@ def test_the_nli_model_takes_over_grader_b_after_the_number_rule(numbers_ok, sco
 
     nli = SimpleNamespace(holds=lambda answer, text: score)
     assert SwitchedAdvice(File(), False, True, nli).advise("ልቆጥብ?")["text"] == shown
+
+
+def test_an_advice_file_that_takes_the_nli_model_uses_it_itself():
+    from types import SimpleNamespace
+    from bank_assistant.adapters.gemma import SwitchedAdvice
+    seen = {}
+
+    def make(complete, judge, entail=None):
+        seen["entail"] = entail
+        return SimpleNamespace(grade_b=lambda question, entry, answer: "its own")
+
+    nli = SimpleNamespace(follows=lambda statement, text: (statement, text))
+    made = SwitchedAdvice.made_by(make, None, None, True, True, nli)
+    assert seen["entail"]("the entry", "the answer") == ("the answer", "the entry")
+    assert made._graded.grade_b("", {}, "") == "its own"
+    SwitchedAdvice.made_by(make, None, None, True, True)
+    assert seen["entail"] is None

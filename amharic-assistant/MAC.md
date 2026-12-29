@@ -31,7 +31,8 @@ cd bank-demo/amharic-assistant
 bash run.sh
 ```
 
-It finds the pack in Downloads by itself, zipped or unpacked. If you keep it elsewhere, add its path after `run.sh`.
+It finds the pack in Downloads by itself, zipped or unpacked. Smaller updates (`answer-clips.zip`, `advice-update.zip`) are
+found there too: leave them in Downloads and run the same command. If you keep it elsewhere, add its path after `run.sh`.
 
 The command checks the Mac, downloads what is missing and opens the demo in your browser. If the download stops, run
 `bash run.sh` again: it carries on where it stopped.
