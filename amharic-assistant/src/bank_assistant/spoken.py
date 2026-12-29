@@ -80,7 +80,7 @@ def reply(r: Reply) -> str:
     if r.kind is not ReplyKind.BALANCE or not r.accounts:
         said = text(r.text)
         if r.options and r.kind is ReplyKind.UNSURE:
-            said += " " + "፣ ".join(text(o.label) for o in r.options) + "።"
+            said += "".join(f" {text(o.label).rstrip('?')}።" for o in r.options)  # one sentence each, so each can be a ready clip
         return said
     lines = []
     if len(r.accounts) > 1:

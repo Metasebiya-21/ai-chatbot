@@ -29,7 +29,7 @@ from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.assistant import MAX_CHARS, Assistant
 from bank_assistant.build import build_assistant
 from bank_assistant.models import Session, Transcript
-from bank_assistant import gemination, replies, spoken
+from bank_assistant import clips, gemination, replies, spoken
 from bank_assistant.ports import SpeechToText, TextToSpeech
 from bank_assistant.wire import to_json
 
@@ -95,7 +95,11 @@ def _voice_from_env(speech) -> TextToSpeech | None:
     from bank_assistant.adapters.chatterbox import ChatterboxVoice
     doubled = gemination.load(ROOT / "data" / "gemination.json")
     aligner = speech if hasattr(speech, "letter_times") else None  # only Hohe says when each letter is heard
-    return ChatterboxVoice(Path(model), Path(base), Path(sample) if sample else None, aligner, doubled)
+    voice = ChatterboxVoice(Path(model), Path(base), Path(sample) if sample else None, aligner, doubled)
+    if sample:  # the clips are of another speaker
+        return voice
+    folders = [ROOT / "data" / "clips", *([Path(more)] if (more := os.getenv("ASSISTANT_CLIPS")) else [])]
+    return clips.ClipVoice(voice, folders, doubled, clips.voice_id(Path(model)))
 
 
 class Late:

@@ -313,3 +313,17 @@ def test_the_screen_gets_the_switches_and_sends_them_with_the_message():
     client.post("/api/ask", json={**body, "grade_documents": True, "grade_advice": False})
     client.post("/api/ask", json=body)
     assert seen == [(True, False), (None, None)]
+
+
+def test_a_fixed_reply_does_not_wait_while_the_model_is_busy():
+    import threading
+    from types import SimpleNamespace
+    from bank_assistant.adapters.gemma import GemmaTalker
+    model = GemmaTalker.__new__(GemmaTalker)
+    model._lock, model._memory, model._talks = threading.Lock(), threading.Lock(), {}
+    model._chat = SimpleNamespace(Talk=lambda: SimpleNamespace(history=[]))
+    with model._lock:  # another customer's question, or the titles being read at the start
+        done = threading.Thread(target=model.remember, args=("s", "ሰላም", "ሰላም!"), daemon=True)
+        done.start()
+        done.join(2)
+        assert not done.is_alive() and len(model._talks["s"].history) == 2

@@ -64,6 +64,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_SPEECH_READY`, `ASSISTANT_VOICE_READY` (and `..._STATUS`) | Set by `run.sh` while `scripts/get_voice.py` still installs them: each turns on when its file appears |
 | `ASSISTANT_VOICE_DIR`, `ASSISTANT_VOICE_BASE_DIR` | Chatterbox Amharic adapter and its base model; both are needed |
 | `ASSISTANT_VOICE_SAMPLE` | WAV of the speaker to imitate, recorded with their consent. Default: the sample shipped with the model |
+| `ASSISTANT_CLIPS` | Folder with a bank's own answers as ready speech, beside the fixed replies in `data/clips`. Not used with `ASSISTANT_VOICE_SAMPLE`, which is another voice |
 | `ASSISTANT_GEMMA_DIR` | Folder holding the chat model's `brain` package. Needs `llama-server` on PATH. The model is private: never commit it, its instructions or its test questions |
 | `ASSISTANT_ADVICE_FILE` | Python file with the advice entries and the two graders: `make(complete, judge)` and `Advice(complete, judge, entries)`. Only used together with the chat model |
 | `ASSISTANT_GRADER_A`, `ASSISTANT_GRADER_B` | `on` or `off`. **By default A is off and B is on** (decided for the demo). Keep the code of both. Testers can switch A on the screen, separately for bank answers and advice; the choice goes with each `/api/ask` as `grade_documents` and `grade_advice` |
@@ -80,7 +81,8 @@ text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed
                                           -> question path -> documents -> the document's own words
 ```
 
-1. **Guard:** stops empty text, text over 500 characters, and a PIN or password typed into the chat.
+1. **Guard:** stops empty text, text over 500 characters, and a PIN or password typed into the chat. A scam story
+   (`scams.py`: someone met online, or a stranger, wants money for customs, a prize, a visa or a job) gets a fixed warning.
 2. **Tapped option:** if the text is the title of a document just offered, answer from that document.
 3. **Router** (`router.py`): TF-IDF over stemmed words, word pairs and 2 to 4 letter groups, with logistic regression
    weights in `data/router.json`. Nine routes: `balance`, `question`, `transfer`, `card`, `spending`, `bill`, `human`,
@@ -103,6 +105,8 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
 2. **Open task** (`flows.py`, `_continue_task`): transfers and bills are a small state graph. The task holds the details
    so far and the question just asked. The model only reads details out of the words (`read`); the code picks the next
    step and writes every question. Another question half way is answered and the task waits. Nothing can be sent.
+   After a cancel, a bare "yes" or "send" gets a fixed reply (`_nothing_open`), and a new transfer order wins over an open airtime
+   request (`NEW_ORDER`). The model never sees these, because it brought the old request back.
 3. **About** (`about_service`): a question about the bank gets a document, titles to tap or "no answer", never the
    model's own knowledge or general advice.
 
@@ -138,6 +142,9 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
   for words in `data/gemination.json` the adapter makes the speech once, finds each marked consonant with
   `letter_times`, repeats the sound there for 80 ms, and makes the wave again. Without Hohe nothing is held. Writing the
   letter twice was tried and added extra syllables.
+- **Ready clips** (`clips.py`): a sentence that was recorded in advance plays at once and only the rest is made. A clip belongs
+  to one exact sentence and one voice, so a changed sentence is made fresh until it is recorded again. Balances, names and
+  the chat model's words are never recorded.
 - Without a GPU, Hohe takes about 2 to 6 seconds a clip, and Chatterbox about 50 seconds for one balance.
 - The voice model adds an inaudible watermark to its audio. Leave it in.
 
@@ -149,6 +156,8 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 | `ports.py` | A Protocol for each replaceable part. To swap a model or the bank API, write an adapter and wire it in `build.py` (speech and voice: `api/app.py`) |
 | `models.py` | Data shared by every part: `Route`, `ReplyKind`, `Reply`, `Session`, `Trace` |
 | `flows.py` | The transfer and bill graph: steps, next question, what a changed detail clears |
+| `scams.py` | Which stories get the scam warning |
+| `clips.py` | Which sentences are played from a recording |
 | `replies.py` | Every fixed Amharic sentence. New ones go here, not in the logic |
 | `amharic.py` | Folds letters that sound the same, stems words, masks numbers for the log |
 | `adapters/` | Addis Scribe, Hohe, Chatterbox, the made-up bank, the audit log |
@@ -175,6 +184,7 @@ are read aloud from clips recorded in `demo/voice/`. `data/questions_eval.json` 
 |---|---|
 | Rules, replies, documents or thresholds | Copy any new logic into `demo/engine.js`, then `python scripts/build_demo.py && python scripts/check_demo.py`. It must report `0 different` |
 | `amharic.py` or `router.features` | `python scripts/train_router.py`, then `python scripts/evaluate.py` |
+| A sentence in `replies.py`, or `gemination.json` | `python scripts/record_clips.py VOICE_DIR VOICE_BASE_DIR HOHE_DIR data/clips`: only new sentences are recorded, 15 to 60 seconds each without a GPU. Until then that sentence is made fresh |
 | `run.sh` | Run it with bash 3.2, the version on every Mac: `bash -n` with a newer one misses errors. For example, no `case` inside `$(...)` |
 | Routing or search | `python scripts/evaluate.py`, and compare `results/evaluation.md` with the version before |
 | A reply that the demo reads aloud, or `gemination.json` | `python scripts/record_demo.py ...`: needs the models, up to an hour without a GPU. Until then a changed reply has no listen button |

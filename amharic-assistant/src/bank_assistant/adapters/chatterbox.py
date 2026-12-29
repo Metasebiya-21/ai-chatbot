@@ -13,17 +13,16 @@ from __future__ import annotations
 
 import importlib.util
 import io
-import re
 import sys
 import threading
 from pathlib import Path
 
 from bank_assistant import gemination
+from bank_assistant.clips import GAP, RATE, sentences
 
-RATE = 24_000
 TOKEN = 960  # samples in one speech token, 40 ms
 HOLD = 2  # extra tokens for a doubled consonant
-GAP = RATE * 3 // 20  # between sentences
+TRIES = 3
 
 
 class ChatterboxVoice:
@@ -48,6 +47,12 @@ class ChatterboxVoice:
         s3gen.speaker_encoder = None
         self._vocode = s3gen.inference
         s3gen.inference = self._remember_tokens
+        self._sample = self._tts.model.t3.inference
+        self._tts.model.t3.inference = self._sample_within_limit
+
+    def _sample_within_limit(self, **kwargs):
+        """The model sometimes talks on after a short sentence, up to 40 seconds. Normal speech is about 2 tokens a letter."""
+        return self._sample(**{**kwargs, "max_new_tokens": self._limit})
 
     def _remember_tokens(self, speech_tokens, **kwargs):
         self._tokens = speech_tokens
@@ -59,17 +64,20 @@ class ChatterboxVoice:
 
         parts = []
         with self._lock:
-            for sentence in re.findall(r"[^።?]+[።?]?", gemination.mark(text, self._doubled)):
-                if sentence.strip():
-                    parts += [self._sentence(sentence.strip(), seed), np.zeros(GAP, dtype="float32")]
+            for sentence in sentences(gemination.mark(text, self._doubled)):
+                parts += [self._sentence(sentence, seed), np.zeros(GAP, dtype="float32")]
         out = io.BytesIO()
         soundfile.write(out, np.concatenate(parts[:-1]), RATE, format="WAV", subtype="PCM_16")
         return out.getvalue()
 
     def _sentence(self, marked: str, seed: int):
         plain, held = gemination.split(marked)
-        self._torch.manual_seed(seed)
-        wave = self._tts.generate(plain)[0].numpy().astype("float32")
+        self._limit = 25 + 5 * len(plain)
+        for seed in range(seed, seed + TRIES):
+            self._torch.manual_seed(seed)
+            wave = self._tts.generate(plain)[0].numpy().astype("float32")
+            if len(self._tokens) < self._limit - 5:  # it stopped by itself
+                break
         if not held or self._aligner is None:
             return wave
         places = self._places(wave, plain, held)

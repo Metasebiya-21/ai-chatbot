@@ -46,6 +46,10 @@ STOP = re.compile(r"(?:^|\s)(?:ተወው|ተወዉ|ይቅር|ይቅርብኝ|ሰ
 BARE_TRANSFER = re.compile(r"(?:(?:እባክህ|እባክሽ|እባክዎ|እባክዎን)\s+)?(?:(?:ገንዘብ|ገንዘቤን|ብር)\s+)?(?:አስተላልፍ|አስተላልፊ|ላክ|ላኪ)(?:ልኝ)?"
                            r"|(?:ገንዘብ|ገንዘቤን|ብር)\s+(?:ማስተላለፍ|መላክ)\s+(?:እፈልጋለሁ|ፈልጌ ነበር)|(?:ገንዘብ|ገንዘቤን|ብር)\s+ለ(?:ማስተላለፍ|መላክ)\s+(?:እርዳኝ|እርጂኝ|እርዱኝ)")
 YES = re.compile(r"(?:አዎ|እሺ|አረጋግጥ|አረጋግጣለሁ|ላክ|ላከው|ላኪው|ይላክ|ክፈል|ትክክል ነው)(?:[\s፣]+(?:አዎ|እሺ|ላክ|ላከው|ላኪው|ክፈል|ትክክል ነው))?")
+# The same with nothing open: a yes, okay, "send" or "pay" and no other word.
+BARE_YES = re.compile(r"(?:(?:አዎ|አዎን|እሺ|ኦኬ|በቃ|ላክ|ላኪ|ላኩ|ላከው|ላኪው|ላክልኝ|ላኪልኝ|ይላክ|ክፈል|ክፈይ|ክፈለው|ክፈልልኝ|ይከፈል|አረጋግጥ|አረጋግጣለሁ|ቀጥል|ትክክል ነው)(?:[\s፣,።.!]+|$))+")
+# "Send Abebe 150 birr" while the chat model fills in airtime: it names someone else and an amount, so it is a new order.
+NEW_ORDER = re.compile(r"(?=.*\d)(?!.*(?:ካርድ|ኤርታይም|የአየር ሰዓት|ለራሴ|ለኔ|ለእኔ))(?=.*(?:^|\s)[ለየ]\S+\s).*(?:^|\s)(?:ላክ|ላኪ|ላኩ|አስተላልፍ|አስተላልፊ|ክፈል|ክፈይ|ክፈሉ)(?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
 CHANGE = re.compile(r"(?:^|\s)አይ(?:\W|$)|ሳይሆን|ተሳስ|ማለቴ|አይደለም|ይሁን|ቀይር")
 WAITS = re.compile(r"[?？]|ወይስ|ይንገሩኝ|ያስገቡ")
 OVER = re.compile(r"ተሰር[ዟዞዝ]|ሌላ\s+(?:ምን|ነገር|የም)")
@@ -70,14 +74,16 @@ class Assistant:
             reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
         else:
             warn = scams.story(text)  # these words go to the rules as they are
-            meant = text if warn else self._meant(session, text, trace)
-            recalled = None if warn else self._recall(session, text, trace)
+            meant = text if warn or session.closed and BARE_YES.fullmatch(text) else self._meant(session, text, trace)
+            recalled = None if warn else self._recall(session, text, trace) or self._nothing_open(session, text, trace)
             reply = recalled or self._reply(session, meant, trace)
             if recalled:
                 self._remember(session, text, reply, trace)
             elif self._talker:
                 reply = self._with_talker(session, meant, reply, trace)
                 self._remember(session, text, reply, trace)
+        session.closed = reply.text in (replies.CANCELLED, replies.CONFIRMED, replies.NOTHING_OPEN) or bool(
+            STOP.search(text)) and not (session.task or session.open_request)  # the chat model cancels in its own words
         if reply.kind is ReplyKind.UNSURE:
             session.misses += 1
             if session.misses >= MISSES_BEFORE_HANDOFF:
@@ -131,6 +137,14 @@ class Assistant:
                 said = None
             d["found"] = "answered from the conversation" if said else "nothing"
         return Reply(ReplyKind.CHAT, said) if said else None
+
+    @staticmethod
+    def _nothing_open(session: Session, text: str, trace: Trace) -> Reply | None:
+        """"Yes" or "send" right after a cancel. The chat model would take it as an order and bring the old request back."""
+        if not session.closed or session.task or not BARE_YES.fullmatch(text):
+            return None
+        with trace.step("task", asked="nothing open"):
+            return Reply(ReplyKind.CHAT, replies.NOTHING_OPEN, options=replies.START)
 
     def _remember(self, session: Session, text: str, reply: Reply, trace: Trace) -> None:
         """Every turn is remembered except one that was refused, which can hold a PIN. A balance is never remembered."""
@@ -215,6 +229,7 @@ class Assistant:
                 d["check"] = said.why.split(":")[0]  # what follows can repeat the customer's words
         session.talking, session.offered = True, ()
         paying = open_request or any(s.get("route") in (Route.TRANSFER.value, Route.BILL.value) for s in trace.steps)
+        session.card_shown = bool(said.card)
         session.open_request = bool(said.card) or paying and bool(WAITS.search(said.text)) and not OVER.search(said.text)
         if said.card and "ካርድ" in said.card.service:  # the model says the card is being blocked, which is not true
             return self._later(session, text, Route.CARD, trace)
@@ -275,6 +290,12 @@ class Assistant:
             session.offered = ()
         if session.task and (step := self._continue_task(session, text, trace)):
             return step
+        if self._reader and session.open_request:
+            # The model once took "leave it" for a name, and then said that the airtime was sent. So it never sees these.
+            if STOP.search(text) or DONT.search(text):
+                return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
+            if session.card_shown and BARE_YES.fullmatch(text):
+                return Reply(ReplyKind.CHAT, replies.CONFIRMED)
         if tapped:
             session.last_route = Route.QUESTION
             return self._answer(text, tapped, trace)
@@ -297,6 +318,8 @@ class Assistant:
                 return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
             if self._reader and route in (Route.TRANSFER, Route.BILL) and DONE.search(text):
                 sure, route, d["found"] = False, Route.OTHER, "already sent"  # news about the past, not an order
+            if self._reader and session.open_request and NEW_ORDER.search(text):
+                session.open_request, d["found"] = False, "a new order"
             if self._answers(session, text, route, sure):
                 d["follow_up"] = "an answer for the open request"
                 return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=self.start)

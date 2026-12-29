@@ -125,6 +125,8 @@ class Session:
     turns: int = 0  # answered messages so far; the chat model remembers what they said
     task: Any = None  # the open transfer or bill (flows.Task)
     open_request: bool = False  # the same for a service the graph does not have: the chat model has asked, or shown it
+    card_shown: bool = False  # the chat model has shown its request as a card, so a yes confirms it
+    closed: bool = False  # a request was just cancelled or finished, so a bare "yes" or "send" has nothing to act on
     talking: bool = False  # the chat model wrote the last reply, so a short answer belongs to it
     misses: int = 0  # requests in a row that were not understood or not answered
     # Grader A as set on the testers' switches: for bank documents and for advice. None: as the server was started.

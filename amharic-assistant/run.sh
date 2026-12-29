@@ -50,6 +50,21 @@ elif ! complete "$P"; then  # no path given: use the newest gemma-pack in Downlo
   take "$newest"
 fi
 
+# The bank's answers as ready speech come with the pack, or in a small file of their own for those who have an older pack.
+spoken=$(ls -td "$HOME"/Downloads/*answer-clips* 2>/dev/null | head -1 || true)
+if [ -n "$spoken" ] && { [ ! -d "$P/clips" ] || [ "$spoken" -nt "$P/clips/index.json" ]; }; then
+  rm -rf "$P/new-clips"; mkdir -p "$P/new-clips"
+  if [ -f "$spoken" ]; then unzip -qo "$spoken" -d "$P/new-clips" || true; else cp -R "$spoken"/. "$P/new-clips"/ || true; fi
+  index=$(find "$P/new-clips" -name index.json -not -path '*/__MACOSX/*' | head -1 || true)
+  if [ -n "$index" ]; then
+    rm -rf "$P/clips"; cp -R "$(dirname "$index")" "$P/clips"; touch "$P/clips/index.json"
+    echo "Ready-made speech copied from $spoken"
+  else
+    echo "$spoken could not be used, so those answers are spoken more slowly. Download it again."
+  fi
+  rm -rf "$P/new-clips"
+fi
+
 # ---------- is this computer able to run it? ----------
 if [ "$(uname -s)" = Darwin ]; then
   version=$(sw_vers -productVersion); major=${version%%.*}; rest=${version#*.}; minor=${rest%%.*}
@@ -95,7 +110,7 @@ fi
 if [ "$(uname -s)" = Darwin ] && [ "$(.venv/bin/python -c 'import platform; print(platform.machine())')" != arm64 ]; then
   echo "This Mac has an Intel processor, or Terminal runs in Intel mode. The voice needs an Apple chip, so replies are not read aloud here."
 else
-  export ASSISTANT_VOICE_DIR="$P/voice" ASSISTANT_VOICE_BASE_DIR="$P/voice-base"
+  export ASSISTANT_VOICE_DIR="$P/voice" ASSISTANT_VOICE_BASE_DIR="$P/voice-base" ASSISTANT_CLIPS="$P/clips"
   # The last file to arrive is here and the programs are too: installed by an earlier version of this script.
   if [ -f "$P/voice-base/t3_mtl23ls_v3.safetensors" ] && .venv/bin/python -c 'import importlib.util as u, sys; sys.exit(not all(u.find_spec(m) for m in ("chatterbox", "torch", "perth", "peft", "soundfile")))'; then touch "$P/voice-ready"; fi
   if [ ! -f "$P/voice-ready" ]; then
@@ -124,7 +139,7 @@ echo "Starting Gemma$both. This can take a few minutes the first time."
     if curl -s --noproxy '*' -o /dev/null "http://localhost:$port/api/demo"; then
       echo; echo "Ready: http://localhost:$port    To stop it, press Control and C in this window."
       echo "The first question is slow, because Gemma first reads the list of answers."
-      [ -z "${ASSISTANT_VOICE_DIR:-}" ] || [ -n "${ASSISTANT_VOICE_READY:-}" ] || echo "Tap the button under a reply to hear it. The voice needs about a minute or more for each reply."
+      [ -z "${ASSISTANT_VOICE_DIR:-}" ] || [ -n "${ASSISTANT_VOICE_READY:-}" ] || echo "Tap the button under a reply to hear it. Fixed replies play at once; new words, such as a balance, take about a minute."
       if [ "$(uname -s)" = Darwin ]; then open "http://localhost:$port"; fi
       break
     fi

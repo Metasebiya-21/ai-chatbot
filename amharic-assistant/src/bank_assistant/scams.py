@@ -29,9 +29,19 @@ BAIT = re.compile(_any("ጉምሩክ ካስተም እሽግ ፓርስል ፖስ�
 # People the customer knows can ask for money for a visa or a parcel. Met online still counts first.
 KNOWN = re.compile(rf"(?:^|\s)[ለከየበ]?{_any('እናቴ አባቴ ወንድሜ እህቴ ባለቤቴ ባሌ ሚስቴ ልጄ ልጄን አጎቴ አክስቴ ጓደኛዬ ጓደኛየ አለቃዬ አለቃየ አሠሪዬ')}")
 
+# The same story told without "pay, he said": "my fiancé from Facebook needs 15,000 birr for customs".
+_PERSON = _any("ሰው ሰውዬ ልጅ ሴት ወንድ ጓደኛ ጓደኛዬ እጮኛ እጮኛዬ ፍቅረኛ ፍቅረኛዬ ወዳጄ ነጋዴ")
+_NET = _any("ፌስቡክ facebook ቴሌግራም telegram ኢንስታግራም instagram ዋትስአፕ ዋትሳፕ whatsapp ቲክቶክ tiktok ኦንላይን online ኢንተርኔት")
+MET = re.compile(rf"{_NET}.*\s\S*{_PERSON}|{_any('የተዋወቅኩት የተዋወቅኳት የተዋወቅሁት የማላውቀው የማላውቃት ያላየሁት ያላየኋት')}|{_any('ያገኘሁት ያገኘኋት')}\s\S*{_PERSON}")
+FIANCE = re.compile(_any("እጮኛ ፍቅረኛ"))
+PARCEL = re.compile(_any("ጉምሩክ ካስተም እሽግ ፓርስል ካርጎ"))
+SUM = re.compile(_MONEY)
+NEED = re.compile(_any("ያስፈልጋል ያስፈልገዋል ያስፈልጋታል ያስፈልጋቸዋል ያስፈልገኛል ይፈልጋል ትፈልጋለች ይፈልጋሉ ልላክለት ልላክላት ልላክላቸው ልክፈልለት ልክፈልላት ቸገረው ቸገራት ቸግሮታል ቸግሯታል"))
+
 
 def story(text: str) -> bool:
-    said = fold(text).lower()
-    if not WANTED.search(said):
-        return False
-    return bool(STRANGER.search(said) or BAIT.search(said) and not KNOWN.search(said))
+    said = fold(text)
+    if WANTED.search(said) and (STRANGER.search(said) or BAIT.search(said) and not KNOWN.search(said)):
+        return True
+    return bool(SUM.search(said) and (MET.search(said) and (BAIT.search(said) or NEED.search(said))
+                                      or FIANCE.search(said) and PARCEL.search(said)))

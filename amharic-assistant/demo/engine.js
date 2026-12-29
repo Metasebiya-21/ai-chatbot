@@ -101,8 +101,11 @@ export function makeAssistant(core) {
     if (B.other_banks.some(b => fold(text).includes(b))) said = `${R.OTHER_BANK} ${said}`;
     return reply('balance', said, {accounts: shown.map(a => ({name: a.name, number: masked(a), balance: money(a), status: a.status}))});
   }
-  const {WANTED, STRANGER, BAIT, KNOWN} = Object.fromEntries(Object.entries(core.scams).map(([k, v]) => [k, new RegExp(v)]));
-  const scam = text => { const t = fold(text); return WANTED.test(t) && (STRANGER.test(t) || BAIT.test(t) && !KNOWN.test(t)); };
+  const Z = Object.fromEntries(Object.entries(core.scams).map(([k, v]) => [k, new RegExp(v)]));
+  const scam = text => {
+    const t = fold(text), has = k => Z[k].test(t);
+    return (has('WANTED') && (has('STRANGER') || (has('BAIT') && !has('KNOWN')))) || (has('SUM') && ((has('MET') && (has('BAIT') || has('NEED'))) || (has('FIANCE') && has('PARCEL'))));
+  };
   function decide(s, text, trace) {
     const guard = {step: 'guard'}; trace.push(guard);
     if (!tokens(text).length) { guard.found = 'empty'; return reply('unsure', R.NOT_UNDERSTOOD, {options: start}); }

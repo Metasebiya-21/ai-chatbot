@@ -6,7 +6,7 @@ import pytest
 
 from bank_assistant import flows, replies
 from bank_assistant.flows import REVIEW, Reading, Task
-from bank_assistant.models import ReplyKind
+from bank_assistant.models import Card, ReplyKind, Talked
 from test_assistant import Chat
 from test_talker import StandIn
 
@@ -96,6 +96,56 @@ def test_cancel_and_a_second_transfer():
     chat("ለሰብለ 200 ብር ላክ")
     assert chat.session.task.details == {"recipient": "ሰብለ", "amount": "200"}
     assert chat("ተወው").text == replies.CANCELLED and chat.session.task is None
+
+
+@pytest.mark.parametrize("yes", ["አዎ", "እሺ", "ላክ", "አዎ፣ ላክ", "ክፈልልኝ", "እሺ።"])
+def test_a_cancelled_request_does_not_come_back(yes):
+    chat = talk()
+    chat("ተወው")
+    for _ in range(2):
+        reply = chat(yes)
+        assert reply.text == replies.NOTHING_OPEN and reply.card is None and chat.session.task is None
+    assert not chat.assistant._talker.heard
+    assert chat("ለሰብለ 200 ብር ላክ").text == replies.ASK["way"]  # a new order works at once
+
+
+def test_a_request_the_model_cancelled_does_not_come_back():
+    model = Reads()
+    chat = Chat(talker=model, reader=model)
+    chat.session.open_request = True  # the model asked for whom the airtime is
+    assert chat("ተወው").text == replies.CANCELLED and not model.heard
+    assert chat("አዎ").text == replies.NOTHING_OPEN
+
+
+def test_yes_to_the_card_of_the_model_sends_nothing():
+    model = Reads()
+    model.said = [Talked("ያረጋግጡ።", Card("የአየር ሰዓት", (("ለማን", "ራሴ"),)))]
+    chat = Chat(talker=model, reader=model)
+    chat("ሰላም")
+    assert chat("አዎ").text == replies.CONFIRMED and len(model.heard) == 1
+
+
+def test_a_finished_request_is_not_made_again():
+    chat = talk()
+    chat.session.task.details.update(FULL)
+    chat("በዚሁ ባንክ")
+    chat("አዎ")
+    assert chat("ላክ").text == replies.NOTHING_OPEN
+
+
+def test_a_clear_transfer_starts_while_the_model_fills_in_airtime():
+    chat = talk()
+    chat("ተወው")
+    chat.session.open_request = True  # the model asked for whom the airtime is
+    assert chat(START).text == replies.ASK["way"] and not chat.session.open_request
+    assert chat.session.task.details == {"recipient": "አበበ", "amount": "150"}
+
+
+@pytest.mark.parametrize("text, new", [(START, True), ("የመብራት 400 ብር ክፈልልኝ", True), ("ለአበበ", False), ("ለአበበ የ50 ብር ካርድ ላክ", False),
+                                       ("ለራሴ 50 ብር ላክልኝ", False), ("50 ብር", False), ("አይ፣ 300 ይሁን", False)])
+def test_what_counts_as_a_new_order(text, new):
+    from bank_assistant.assistant import NEW_ORDER
+    assert bool(NEW_ORDER.search(text)) is new
 
 
 def test_yes_at_the_end_sends_nothing():

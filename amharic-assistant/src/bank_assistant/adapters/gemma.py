@@ -119,16 +119,15 @@ class GemmaTalker:
         self._chat = importlib.import_module("brain.chat_v5")
         self._lock = threading.Lock()  # one model, and its balance is a module setting: one turn at a time
         self._talks: dict[str, object] = {}
+        self._memory = threading.Lock()  # for _talks. Never held while the model works, so a fixed reply does not wait for it
         self._server = self._chat.start()
 
     def talk(self, session_id: str, text: str, accounts: list[Account]) -> Talked:
         # "APP:" is how the bank app itself reports a result, so a customer must not be able to write it.
         text = re.sub(r"^(?:\s*APP\s*:)+\s*", "", text, flags=re.I)
         with self._lock:
-            talk = self._talks.pop(session_id, None) or self._chat.Talk()
-            self._talks[session_id] = talk  # newest last
-            while len(self._talks) > CONVERSATIONS_KEPT:
-                self._talks.pop(next(iter(self._talks)))
+            with self._memory:
+                talk = self._talk_of(session_id)
             self._tell_balance(talk, accounts)
             self._shorten(talk)
             before = list(talk.history)
@@ -208,11 +207,17 @@ class GemmaTalker:
         said = " ".join(m["content"] for m in talk.history if m["role"] == "user")
         return bool(re.search(r"ባንክ|\d{8,}", said)) or bool(talk.number)
 
+    def _talk_of(self, session_id: str):
+        talk = self._talks.pop(session_id, None) or self._chat.Talk()
+        self._talks[session_id] = talk  # newest last
+        while len(self._talks) > CONVERSATIONS_KEPT:
+            self._talks.pop(next(iter(self._talks)))
+        return talk
+
     def remember(self, session_id: str, text: str, said: str) -> None:
         """A turn that the rules answered, so that the model knows the whole conversation and not only its own part."""
-        with self._lock:
-            talk = self._talks.setdefault(session_id, None) or self._chat.Talk()
-            self._talks[session_id] = talk
+        with self._memory:
+            talk = self._talk_of(session_id)
             talk.history += [{"role": "user", "content": _no_numbers(text)}, {"role": "assistant", "content": _no_numbers(said)}]
             self._shorten(talk)
 
