@@ -16,5 +16,6 @@ def to_json(reply: Reply) -> dict[str, Any]:
                       "status": a.status} for a in reply.accounts],
         "source": reply.source and {"title": reply.source.title, "version": reply.source.version},
         "options": [{"label": o.label, "say": o.say} for o in reply.options],
+        **({"card": {"service": reply.card.service, "rows": [list(r) for r in reply.card.rows]}} if reply.card else {}),
         "trace": reply.trace,
     }

@@ -34,6 +34,8 @@ class ReplyKind(str, Enum):
     GREETING = "greeting"
     HANDOFF = "handoff"        # offers a live specialist
     UNAVAILABLE = "unavailable"  # the bank's system did not answer
+    CHAT = "chat"              # written by the chat model, not from a document
+    PREPARED = "prepared"      # a request filled in and shown; nothing has been sent
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,21 @@ class Transcript:
     confidence: float | None = None  # None: the speech model gives no score
 
 
+@dataclass(frozen=True)
+class Card:
+    """A request the chat model filled in, such as a transfer. Shown only: nothing here can carry it out."""
+
+    service: str
+    rows: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class Talked:
+    text: str
+    card: Card | None = None
+    why: str = ""  # which of the model's own checks changed the reply, if any
+
+
 @dataclass
 class Reply:
     kind: ReplyKind
@@ -92,6 +109,7 @@ class Reply:
     accounts: tuple[Account, ...] = ()
     source: Document | None = None
     options: tuple[Option, ...] = ()
+    card: Card | None = None
     trace: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -103,6 +121,7 @@ class Session:
     customer_id: str
     last_route: Route | None = None
     offered: tuple[Document, ...] = ()  # documents shown as choices, waiting for a tap
+    talking: bool = False  # the chat model wrote the last reply, so a short answer belongs to it
     misses: int = 0  # requests in a row that were not understood or not answered
     # reply id -> (what to read out, whether it holds the customer's own data), latest few
     spoken: dict[str, tuple[str, bool]] = field(default_factory=dict)

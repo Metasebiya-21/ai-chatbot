@@ -58,11 +58,13 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_HOHE_DIR` | Hohe speech-to-text model folder |
 | `ASSISTANT_VOICE_DIR`, `ASSISTANT_VOICE_BASE_DIR` | Chatterbox Amharic adapter and its base model; both are needed |
 | `ASSISTANT_VOICE_SAMPLE` | WAV of the speaker to imitate, recorded with their consent. Default: the sample shipped with the model |
+| `ASSISTANT_GEMMA_DIR` | Folder holding the chat model's `brain` package. Needs `llama-server` on PATH. The model is private: never commit it, its instructions or its test questions |
+| `ASSISTANT_ADVICE_FILE` | Python file with the approved advice and its two graders. Only used together with the chat model |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
 
 ### How it decides
 
-`Assistant._reply` in `assistant.py` owns the order. There is no LLM.
+`Assistant._reply` in `assistant.py` owns the order. There is no LLM unless `ASSISTANT_GEMMA_DIR` is set.
 
 ```
 text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed Amharic sentence
@@ -82,6 +84,11 @@ text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed
    or the assistant says it found no answer. An unsure route also comes here, because reading a document is harmless.
 6. **Handoff:** after two requests in a row that it could not answer, it offers bank staff.
 7. **Audit:** one JSON line per message, with every step and its time.
+
+With a chat model (`adapters/gemma.py`), `_with_talker` runs after the rules. The model only replies to greetings,
+transfers, bills and messages the rules could not place. Balances, quoted documents, refusals, lost cards, spending and
+any question that a document is near stay with the rules, because the model made up a bank service when asked about one.
+It can fill in a request as a `Card` to look at; nothing can send it. Approved advice, if set, is tried before the model.
 
 The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.6, `ANSWER_SCORE` 0.25,
 `CHOICE_SCORE` 0.1, `ANSWER_MARGIN` 0.85.

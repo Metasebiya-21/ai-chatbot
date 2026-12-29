@@ -28,7 +28,7 @@ Speech is only a way in and a way out. The middle works on text, so typed and sp
 
 ## Models
 
-**No LLM is used today.** Only the speech steps use large neural models. The decisions are made by a small classifier
+**An LLM is optional, and off unless a model folder is set.** Without it, only the speech steps use large neural models. The decisions are made by a small classifier
 and plain code, and answers quote the bank's documents word for word.
 
 | Step | Model | Kind | Download | Licence |
@@ -39,6 +39,7 @@ and plain code, and answers quote the bank's documents word for word.
 | Understanding the request | Our own, `data/router.json` | TF-IDF with logistic regression | in the repository | trained on [INJONGO](https://huggingface.co/datasets/masakhane/InjongoIntent), Apache 2.0 |
 | Finding the document | None | BM25 in plain Python | none | none |
 | Writing the answer | None | Quotes the document | none | none |
+| Conversation, optional | Gemma 4 E4B with a private trained add-on | 4-bit, run by llama.cpp | not in this repository | see the model's own licence |
 
 All of them run on our own machine. No customer text or audio goes to an outside service. The one exception is the
 static demo page: it has no server, so its microphone uses the browser's own speech service, and it is for made-up
@@ -75,7 +76,14 @@ Code: `assistant.py`, which owns the order of every step.
 5. **Everything else:** transfers, card blocks, bills and spending are recognised, and the customer is told they are not
    available yet. The code has no way to change an account.
 
-An LLM could be added later to word the answers. It would replace `PassageWriter` behind the `AnswerWriter` port. The
+**With the chat model connected** (`adapters/gemma.py`), the rules still decide first. The model then replies to
+greetings, transfers, bills and messages the rules could not place, and it can ask for what is missing over several
+turns. It fills in a request as a card to look at, and no code can send it. Balances, quoted documents, refusals, lost
+cards, spending and any question that a document is near stay with the rules. If the model fails, the fixed reply is used.
+Its replies are not checked against a document, so they can be wrong. `ports.Adviser` is the place for approved advice
+with two graders: one checks that an entry fits the question, the other that the answer stays within the entry.
+
+An LLM could also word the document answers. It would replace `PassageWriter` behind the `AnswerWriter` port. The
 assistant already rejects any answer with a number that is not in the document.
 
 ## Text to speech: Chatterbox Amharic

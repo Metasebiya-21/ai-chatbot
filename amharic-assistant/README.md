@@ -41,6 +41,15 @@ Amharic spelling does not show doubled consonants, and the model ignores the ፟
 words to say with one, and `adapters/chatterbox.py` holds those consonants 80 ms longer. This needs the Hohe model too,
 to find the consonant in the sound. The list was written by Claude and needs a native speaker's check.
 
+The chat model is optional and not in this repository. With its folder and
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (`llama-server` on PATH), it replies where the rules have no answer
+and fills in transfers and bills to look at. Nothing is ever sent. On 4 CPU cores a reply took about 1 to 5 seconds,
+and the first one about 10:
+
+```bash
+ASSISTANT_GEMMA_DIR=/path/to/gemma-v6/app uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000
+```
+
 ## How a message is handled
 
 ```

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from bank_assistant.models import Account, Document, Hit, Routing, Transcript
+from bank_assistant.models import Account, Document, Hit, Routing, Talked, Transcript
 
 
 class BankUnavailable(Exception):
@@ -35,6 +35,25 @@ class BankAccounts(Protocol):
     """Read-only on purpose: this release has no method that can change an account."""
 
     def accounts(self, customer_id: str) -> list[Account]: ...
+
+
+class TalkerUnavailable(Exception):
+    """The chat model failed or took too long. The fixed replies are used instead."""
+
+
+class Talker(Protocol):
+    """Optional chat model. It keeps each session's conversation and can only fill in a request, never send it."""
+
+    def talk(self, session_id: str, text: str, accounts: list[Account]) -> Talked: ...
+
+
+class Adviser(Protocol):
+    """Optional approved advice. Grader A checks that an entry fits the question, grader B that the answer stays within it.
+
+    None means that no entry fits. Otherwise: text, entry_id, title, grader_a, grader_b, used_entry_text.
+    """
+
+    def advise(self, question: str) -> dict[str, Any] | None: ...
 
 
 class SpeechToText(Protocol):

@@ -33,6 +33,10 @@ main{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
 .acct{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 16px;padding:11px 16px;margin-top:6px;background:var(--sun);color:var(--sunink);border-radius:12px}
 .acct b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
 .acct small{display:block;font-size:13px}
+.card{margin:6px 0 0;padding:13px 16px;border:2px solid var(--line);border-radius:12px}
+.card .what{font-weight:800;margin:0 0 6px}
+.card div{display:flex;justify-content:space-between;gap:16px;padding:4px 0}
+.card dt{margin:0}.card dd{margin:0;text-align:end;font-weight:600;overflow-wrap:anywhere}
 .bot>.src{font-size:13px;color:var(--soft);margin:6px 16px 0}
 .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .opts button,#try button{min-height:44px;border:2px solid var(--line);background:none;border-radius:22px;padding:6px 16px;text-align:start}
@@ -151,6 +155,11 @@ function draw(r) {
     name.append(el('small', '', a.number + (a.status === 'dormant' ? ' · የቦዘነ' : a.status === 'blocked' ? ' · የታገደ' : '')));
     row.append(name, el('b', '', a.balance)); box.append(row);
   }
+  if (r.card) {  // a request the chat model filled in: shown, never sent
+    const list = el('dl', 'card'); list.append(el('dt', 'what', r.card.service));
+    for (const [k, v] of r.card.rows) { const row = el('div'); row.append(el('dt', '', k), el('dd', '', v)); list.append(row); }
+    box.append(list);
+  }
   if (r.source) box.append(el('p', 'src', `ምንጭ፦ ${r.source.title} · ${r.source.version}`));
   if (r.kind === 'handoff') {
     const row = optionRow([]), b = el('button', '', 'ባለሙያ አገናኘኝ'); b.type = 'button';
@@ -194,11 +203,13 @@ async function send(text) {
   if (!text || busy || !session) return;
   player.stop();
   add(el('div', 'turn me', text)); $('text').value = ''; setBusy(true);
+  const wait = setTimeout(() => { $('note').textContent = 'መልስ እያዘጋጀሁ ነው…'; }, 700), before = $('note').textContent;  // the chat model needs seconds
   try { draw(await engine.ask(session, text)); }
   catch (e) {
     if (e.status === 401) { await login(); $('note').textContent = 'The session ended after 15 minutes. A new one has started; please ask again.'; }
     else $('note').textContent = 'The assistant did not answer. Please try again.';
   }
+  clearTimeout(wait); if ($('note').textContent === 'መልስ እያዘጋጀሁ ነው…') $('note').textContent = before;
   setBusy(false); if (matchMedia('(hover:hover)').matches) $('text').focus();
 }
 async function login() {

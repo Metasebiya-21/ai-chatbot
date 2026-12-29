@@ -8,10 +8,13 @@ with ASSISTANT_VOICE_BASE_DIR to downloaded Chatterbox models to read replies al
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import secrets
 import threading
 import time
+from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +29,7 @@ from bank_assistant.assistant import MAX_CHARS, Assistant
 from bank_assistant.build import build_assistant
 from bank_assistant.models import Session
 from bank_assistant import gemination, spoken
-from bank_assistant.ports import SpeechToText, TextToSpeech
+from bank_assistant.ports import Adviser, SpeechToText, TextToSpeech
 from bank_assistant.wire import to_json
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -87,9 +90,32 @@ def _voice_from_env(speech) -> TextToSpeech | None:
     return ChatterboxVoice(Path(model), Path(base), Path(sample) if sample else None, speech, doubled)
 
 
+def _talker_from_env():
+    if not (folder := os.getenv("ASSISTANT_GEMMA_DIR")):
+        return None
+    from bank_assistant.adapters.gemma import GemmaTalker
+    return GemmaTalker(Path(folder))
+
+
+def _adviser_from_env(talker) -> Adviser | None:
+    """A Python file with make(complete) -> object with advise(question). It uses the chat model that is already running."""
+    if not (talker and (file := os.getenv("ASSISTANT_ADVICE_FILE"))):
+        return None
+    spec = importlib.util.spec_from_file_location("assistant_advice", file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.make(talker.complete)
+
+
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
-               voice: TextToSpeech | None = None) -> FastAPI:
-    app, sessions = FastAPI(title="Amharic bank assistant"), Sessions()
+               voice: TextToSpeech | None = None, on_stop: Callable[[], None] | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        if on_stop:
+            on_stop()
+
+    app, sessions = FastAPI(title="Amharic bank assistant", lifespan=lifespan), Sessions()
     shared_audio: dict[str, bytes] = {}  # never holds a balance
 
     @app.get("/", include_in_schema=False)
@@ -157,7 +183,9 @@ def _default_app() -> FastAPI:
     bank = DemoBank(data / "demo_bank.json")
     audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
     speech = _speech_from_env()
-    return create_app(build_assistant(data, bank, audit), bank, speech, _voice_from_env(speech))
+    talker = _talker_from_env()
+    assistant = build_assistant(data, bank, audit, talker=talker, adviser=_adviser_from_env(talker))
+    return create_app(assistant, bank, speech, _voice_from_env(speech), talker.close if talker else None)
 
 
 app = _default_app()

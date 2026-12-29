@@ -15,7 +15,8 @@ import time
 from bank_assistant import balances, replies
 from bank_assistant.amharic import fold, mask, tokens
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
-from bank_assistant.ports import AnswerWriter, AuditLog, BankAccounts, BankUnavailable, Retriever, Router
+from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, Retriever, Router, Talker,
+                                  TalkerUnavailable)
 
 MAX_CHARS = 500
 # Chosen on data/questions_eval.json "dev" and INJONGO "dev", not on the test splits.
@@ -28,15 +29,19 @@ MISSES_BEFORE_HANDOFF = 2
 
 class Assistant:
     def __init__(self, router: Router, retriever: Retriever, writer: AnswerWriter,
-                 bank: BankAccounts, audit: AuditLog) -> None:
+                 bank: BankAccounts, audit: AuditLog, talker: Talker | None = None,
+                 adviser: Adviser | None = None) -> None:
         self._router, self._retriever, self._writer = router, retriever, writer
-        self._bank, self._audit = bank, audit
+        self._bank, self._audit, self._talker, self._adviser = bank, audit, talker, adviser
         # Fixed help for a lost card, so a customer in a hurry is not just told "not yet".
         self.lost_card: Document | None = None
 
     def handle(self, session: Session, text: str) -> Reply:
         start, trace = time.perf_counter(), Trace()
-        reply = self._reply(session, text.strip(), trace)
+        text = text.strip()
+        reply = self._reply(session, text, trace)
+        if self._talker:
+            reply = self._with_talker(session, text, reply, trace)
         if reply.kind is ReplyKind.UNSURE:
             session.misses += 1
             if session.misses >= MISSES_BEFORE_HANDOFF:
@@ -52,6 +57,67 @@ class Assistant:
             "ms": round((time.perf_counter() - start) * 1000, 1), "trace": trace.steps,
         })
         return reply
+
+    # ---------- the chat model, when one is connected ----------
+
+    def _with_talker(self, session: Session, text: str, ruled: Reply, trace: Trace) -> Reply:
+        """The rules decide first. The model only takes over where they have no answer of their own.
+
+        Balances, quoted documents, refusals and the handoff to staff always stay as the rules wrote them.
+        """
+        talking, session.talking = session.talking, False
+        if not self._gives_way(session, ruled, talking, text):
+            return ruled
+        if self._adviser and not talking and ruled.kind is ReplyKind.UNSURE and (advice := self._advice(text, trace)):
+            session.offered = ()
+            return advice
+        with trace.step("chat model") as d:
+            try:
+                accounts = self._bank.accounts(session.customer_id)
+            except BankUnavailable:
+                accounts = []
+            try:
+                said = self._talker.talk(session.session_id, text, accounts)
+            except TalkerUnavailable:
+                d["result"] = "unavailable, so the fixed reply was used"
+                return ruled
+            d["result"] = "request filled in" if said.card else "reply written"
+            if said.why:
+                d["check"] = said.why.split(":")[0]  # what follows can repeat the customer's words
+        session.talking, session.offered = True, ()
+        if said.card and "ካርድ" in said.card.service:  # the model says the card is being blocked, which is not true
+            return self._later(Route.CARD)
+        if said.card:
+            return Reply(ReplyKind.PREPARED, f"{said.text} {replies.NOTHING_SENT}", card=said.card, options=(replies.CANCEL,))
+        return Reply(ReplyKind.CHAT, said.text)
+
+    def _advice(self, text: str, trace: Trace) -> Reply | None:
+        with trace.step("advice") as d:
+            try:
+                found = self._adviser.advise(text)
+            except (OSError, RuntimeError, KeyError, ValueError):
+                d["result"] = "failed"
+                return None
+            if found is None:
+                d["grader_a"] = "no entry fits"
+                return None
+            d.update({k: found[k] for k in ("entry_id", "grader_a", "grader_b", "used_entry_text")})
+        return Reply(ReplyKind.CHAT, found["text"])
+
+    @staticmethod
+    def _gives_way(session: Session, ruled: Reply, talking: bool, text: str) -> bool:
+        if ruled.kind not in (ReplyKind.LATER, ReplyKind.GREETING, ReplyKind.UNSURE, ReplyKind.ANSWER):
+            return False
+        # "አዋሽ ባንክ" after "which bank?" is an answer to the model, not a new question for the documents.
+        if talking and len(tokens(text)) <= 3 and session.last_route is not Route.CARD:
+            return True
+        # Questions about the bank are for the documents: asked "do you give business loans?", the model said yes
+        # with nothing to base it on. So the rules keep a clear question, and any request that a document is near.
+        # A lost card keeps the fixed reply, which says that the card is not blocked yet. So does spending, where the
+        # fixed reply names the right page and the model only says that it cannot help.
+        near = ruled.text == replies.NOT_SURE
+        return ruled.kind is not ReplyKind.ANSWER and not near and session.last_route not in (
+            Route.QUESTION, Route.CARD, Route.SPENDING)
 
     # ---------- deciding ----------
 
