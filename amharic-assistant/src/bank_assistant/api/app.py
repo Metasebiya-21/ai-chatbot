@@ -285,6 +285,14 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
     return app
 
 
+def _nli_from_env():
+    """Grader B's own small model. Without it the chat model does this check."""
+    if not (folder := os.getenv("ASSISTANT_NLI_DIR")):
+        return None
+    from bank_assistant.adapters.nli import NliChecker
+    return NliChecker(Path(folder), by_sentence=_switched_on("ASSISTANT_NLI_BY_SENTENCE", "off"))
+
+
 def _default_app() -> FastAPI:
     data = ROOT / "data"
     bank = DemoBank(data / "demo_bank.json")
@@ -298,7 +306,7 @@ def _default_app() -> FastAPI:
     if advice := _advice_module(talker):
         from bank_assistant.adapters.gemma import GradedDocuments, SwitchedAdvice
         grader_a, grader_b = _switched_on("ASSISTANT_GRADER_A", "off"), _switched_on("ASSISTANT_GRADER_B", "on")
-        adviser = SwitchedAdvice(advice.make(talker.complete, talker.judge), grader_a, grader_b)
+        adviser = SwitchedAdvice(advice.make(talker.complete, talker.judge), grader_a, grader_b, _nli_from_env() if grader_b else None)
         switches = {"advice": grader_a}
         if documents:  # the made-up documents are few, and the word search was tuned on them
             checks = _switched_on("ASSISTANT_CHECK_ANSWER", "off")

@@ -424,3 +424,26 @@ def test_what_the_chat_does_not_hold_goes_the_usual_way():
     model.kept = [("መኪናዬ ሰማያዊ ናት", "እሺ።")]
     reply = chat("የመኪናዬ ታርጋ ስንት ነው?")
     assert model.asked and reply.text != ""
+
+
+@pytest.mark.parametrize("numbers_ok, score, shown", [(True, 0.9, "ከሞዴሉ"), (True, 0.0, "ከጽሑፉ"), (False, 0.9, "ከጽሑፉ")])
+def test_the_nli_model_takes_over_grader_b_after_the_number_rule(numbers_ok, score, shown):
+    from types import SimpleNamespace
+    from bank_assistant.adapters.gemma import SwitchedAdvice
+
+    class File:
+        def judge(self, prompt):
+            raise AssertionError("the chat model is not asked")
+
+        def is_advice(self, question):
+            return 1.0
+
+        def grade_b(self, question, entry, answer):
+            return self.judge("")["yes"] if numbers_ok else 0.0
+
+        def advise(self, question):
+            ok = self.grade_b(question, {"text": "ከጽሑፉ"}, "ከሞዴሉ") >= 0.03
+            return {"text": "ከሞዴሉ" if ok else "ከጽሑፉ"}
+
+    nli = SimpleNamespace(holds=lambda answer, text: score)
+    assert SwitchedAdvice(File(), False, True, nli).advise("ልቆጥብ?")["text"] == shown

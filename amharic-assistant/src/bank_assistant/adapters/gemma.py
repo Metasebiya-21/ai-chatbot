@@ -424,8 +424,13 @@ def _no_numbers(text: str) -> str:
 class SwitchedAdvice:
     """The advice file with either grader switched off. A grader that is off is never asked, and nothing is held back."""
 
-    def __init__(self, advice, grader_a: bool, grader_b: bool) -> None:
+    def __init__(self, advice, grader_a: bool, grader_b: bool, nli=None) -> None:
         self._grader_a, self._grader_b = grader_a, grader_b
+        if nli:  # it replaces the chat model's yes or no; the advice file's own rule for numbers still comes first
+            rules = copy.copy(advice)
+            rules.judge = lambda prompt: {"yes": 1.0}
+            advice.grade_b = lambda question, entry, answer: (
+                nli.holds(answer, entry["text"]) if rules.grade_b(question, entry, answer) else 0.0)
         if not grader_b:
             advice.grade_b = lambda question, entry, answer: 1.0
         self._graded, self._ungraded = advice, copy.copy(advice)
