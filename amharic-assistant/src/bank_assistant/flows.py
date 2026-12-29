@@ -1,0 +1,90 @@
+"""Transfers and bills as a small state graph, so the assistant always knows what it has just asked.
+
+    transfer: recipient -> amount -> way -> (bank or wallet) -> number -> review
+    bill:     bill -> amount -> review
+
+The chat model only reads the customer's words into details. This code owns the open task, decides the next
+step and writes every question. Any detail can be given early, late or again: the next step is always the first
+one that is still empty. Nothing here can send anything; review shows a card and stops.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from bank_assistant import replies
+from bank_assistant.models import Card, Reply, ReplyKind
+
+REVIEW = "review"
+OWN, OTHER, PHONE, WALLET = "own", "other", "phone", "wallet"
+
+
+@dataclass
+class Task:
+    """One open request: what is known so far and which question was asked last."""
+
+    kind: str  # transfer or bill
+    details: dict[str, str] = field(default_factory=dict)
+    asked: str | None = None
+    paused: bool = False  # the customer asked something else half way; the details are kept
+    said: list[str] = field(default_factory=list)  # the last few messages of this task, for the model to read
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What one message says about the task. `whole` means that nothing in the message was left unread."""
+
+    kind: str | None = None  # transfer, bill, or None when it is neither
+    details: dict[str, str] = field(default_factory=dict)
+    whole: bool = False
+
+
+def next_step(task: Task) -> str:
+    if task.kind == "bill":
+        steps = ["bill", "amount"]
+    else:
+        way = task.details.get("way")
+        steps = ["recipient", "amount", "way", *({OTHER: ["bank"], WALLET: ["wallet"]}.get(way, [])), "number"]
+    return next((s for s in steps if s not in task.details), REVIEW)
+
+
+def update(task: Task, new: dict[str, str]) -> None:
+    """Put new details in. A number belongs to one person and one way of sending, so it never moves to another."""
+    old = task.details
+    if any(k in new and k in old and new[k] != old[k] for k in ("recipient", "way")):
+        old.pop("number", None)
+    if "way" in new and new["way"] != old.get("way"):
+        old.pop("bank", None)
+        old.pop("wallet", None)
+    old.update(new)
+
+
+def reply(task: Task, balance: Decimal | None) -> Reply:
+    """Ask for the next detail, or show the finished request."""
+    amount = task.details.get("amount")
+    before = ""
+    if amount and balance is not None and Decimal(amount) > balance:
+        del task.details["amount"]
+        before = replies.NOT_ENOUGH + " "
+    step = task.asked = next_step(task)
+    task.paused = False
+    if step != REVIEW:
+        ways = replies.WAYS if step == "way" else ()
+        ask = replies.ASK_PHONE if step == "number" and task.details["way"] in (PHONE, WALLET) else replies.ASK[step]
+        return Reply(ReplyKind.CHAT, before + ask, options=(*ways, replies.CANCEL))
+    text = replies.REVIEW_BILL if task.kind == "bill" else replies.REVIEW_TRANSFER
+    return Reply(ReplyKind.PREPARED, f"{text} {replies.NOTHING_SENT}", card=_card(task), options=(replies.CANCEL,))
+
+
+def _card(task: Task) -> Card:
+    d, rows = task.details, []
+    for name in ("bill", "recipient", "bank", "wallet", "number", "amount", "from"):
+        if name in d:
+            label = replies.PHONE_ROW if name == "number" and d.get("way") in (PHONE, WALLET) else replies.ROWS[name]
+            value = f"{Decimal(d[name]):,} ብር" if name == "amount" else " ".join(re.findall(".{1,4}", d[name])) if name == "number" else d[name]
+            rows.append((label, value))
+    return Card(replies.SERVICE["bill" if task.kind == "bill" else d["way"]], tuple(rows))
+
+

@@ -73,6 +73,10 @@ def text(written: str) -> str:
 
 def reply(r: Reply) -> str:
     """What to read out for a reply. Balances come from the accounts, not from the sentence."""
+    if r.card:  # from the checked rows, so what is heard is what is shown
+        rows = [f"{name} {digits(re.sub(' ', '', value)) if re.fullmatch(r'[+0-9 ]{8,}', value) else text(value)}" for name, value in r.card.rows]
+        first, _, rest = r.text.partition("።")
+        return f"{text(first)}። {r.card.service}፣ {'፣ '.join(rows)}።" + (f" {text(rest)}" if rest.strip() else "")
     if r.kind is not ReplyKind.BALANCE or not r.accounts:
         said = text(r.text)
         if r.options and r.kind is ReplyKind.UNSURE:

@@ -67,6 +67,30 @@ router: when the text is unclear, its confidence usually drops, and below 0.6 th
 
 Code: `assistant.py`, which owns the order of every step.
 
+With Gemma connected, the assistant also follows the conversation:
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Recipient
+    Recipient --> Amount
+    Amount --> Way
+    Way --> Number: this bank or phone
+    Way --> Bank: another bank
+    Way --> Wallet: wallet
+    Bank --> Number
+    Wallet --> Number
+    Number --> Review: card shown, nothing sent
+    Review --> Amount: a detail is changed
+    Review --> [*]: yes or cancel
+```
+
+- **Transfers and bills** follow this graph (`flows.py`). Gemma reads the words; the code decides the next question.
+  Details can come in any order, and a new recipient or way clears the old number. A balance or bank question half way
+  is answered, and the transfer waits.
+- **Other follow-ups** are rewritten by Gemma with what they refer to, and then answered from the documents as usual. So
+  memory never supplies a bank fact.
+
 1. **Guard:** stops empty or very long text, and PINs typed into the chat.
 2. **Router:** picks one of nine routes with a confidence. Below 0.6 it does not act on the route.
 3. **Balance path:** works out which of the customer's own accounts is meant and reads it from the bank API. The figures

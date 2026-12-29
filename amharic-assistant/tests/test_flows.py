@@ -1,0 +1,201 @@
+"""The transfer and bill graph: which question comes next, and what a new detail does to the old ones."""
+
+from decimal import Decimal
+
+import pytest
+
+from bank_assistant import flows, replies
+from bank_assistant.flows import REVIEW, Reading, Task
+from bank_assistant.models import ReplyKind
+from test_assistant import Chat
+from test_talker import StandIn
+
+K = ReplyKind
+FULL = {"recipient": "አበበ", "amount": "150", "way": "own", "number": "1000200099881"}
+
+
+def ask(task, **new):
+    flows.update(task, new)
+    return flows.reply(task, Decimal(1000))
+
+
+def test_the_steps_of_each_way_of_sending():
+    task = Task("transfer")
+    assert [ask(task) and task.asked, ask(task, recipient="አበበ") and task.asked, ask(task, amount="150") and task.asked,
+            ask(task, way="other") and task.asked, ask(task, bank="ጮራ") and task.asked,
+            ask(task, number="0132011234560") and task.asked] == ["recipient", "amount", "way", "bank", "number", REVIEW]
+
+
+def test_details_can_come_in_any_order():
+    task = Task("transfer")
+    assert ask(task, number="0911234567", way="phone", amount="150").text == replies.ASK["recipient"]
+    card = ask(task, recipient="አበበ").card
+    assert card.service == replies.SERVICE["phone"] and (replies.PHONE_ROW, "0911 2345 67") in card.rows
+
+
+@pytest.mark.parametrize("change, asked", [({"amount": "300"}, REVIEW), ({"recipient": "ከበደ"}, "number"),
+                                           ({"way": "phone"}, "number"), ({"way": "other"}, "bank")])
+def test_a_number_never_moves_to_another_person_or_way(change, asked):
+    task = Task("transfer", dict(FULL))
+    ask(task, **change)
+    assert task.asked == asked and ("number" in task.details) is (asked == REVIEW)
+
+
+def test_more_than_the_balance_is_asked_again_without_saying_the_balance():
+    task = Task("transfer", {"recipient": "አበበ"})
+    reply = ask(task, amount="5000")
+    assert task.asked == "amount" and "1000" not in reply.text
+
+
+class Reads(StandIn):
+    """A stand-in that reads what the test says it reads."""
+
+    def __init__(self, **readings):
+        super().__init__()
+        self.readings = readings
+
+    def read(self, text, task):
+        return self.readings.get(text.split()[0], Reading(task.kind) if task else None)
+
+
+START = "ለአበበ 150 ብር ላክ"
+
+
+def talk():
+    model = Reads(**{"ለአበበ": Reading("transfer", {"recipient": "አበበ", "amount": "150"}),
+                     "በዚሁ": Reading("transfer", {"way": "own"}, whole=True),
+                     "ለሰብለ": Reading("transfer", {"recipient": "ሰብለ", "amount": "200"})})
+    chat = Chat(talker=model, reader=model)
+    chat(START)
+    return chat
+
+
+def test_an_answer_goes_to_the_open_question():
+    chat = talk()
+    reply = chat("በዚሁ ባንክ ሂሳብ")
+    assert reply.text == replies.ASK["number"] and not reply.accounts
+
+
+@pytest.mark.parametrize("ask_, kind", [("ቀሪ ሂሳቤ ስንት ነው?", K.BALANCE), ("ካርዴ ጠፍቷል፣ ቶሎ አግደው", K.LATER)])
+def test_something_else_half_way_is_answered_and_the_transfer_waits(ask_, kind):
+    chat = talk()
+    reply = chat(ask_)
+    assert reply.kind is kind and replies.RESUME in reply.options
+    assert chat(replies.RESUME.say).text == replies.ASK["way"]
+
+
+def test_a_pin_is_refused_half_way_and_never_remembered():
+    chat = talk()
+    assert chat("የካርዴን ፒን ወደ 1234 ቀይርልኝ").kind is K.REFUSED
+    assert not any("1234" in text for text, _ in chat.assistant._talker.kept)
+    assert chat("በዚሁ ባንክ").text == replies.ASK["number"]
+
+
+def test_cancel_and_a_second_transfer():
+    chat = talk()
+    chat("ለሰብለ 200 ብር ላክ")
+    assert chat.session.task.details == {"recipient": "ሰብለ", "amount": "200"}
+    assert chat("ተወው").text == replies.CANCELLED and chat.session.task is None
+
+
+def test_yes_at_the_end_sends_nothing():
+    chat = talk()
+    chat.session.task.details.update(FULL)
+    assert chat("በዚሁ ባንክ").kind is K.PREPARED
+    assert chat("አዎ").text == replies.CONFIRMED and chat.session.task is None
+
+
+def test_a_follow_up_is_read_with_the_conversation():
+    model = StandIn()
+    model.meant = {"ገደቡስ?": "ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?"}
+    chat = Chat(talker=model)
+    chat("የብድር ወለድ ስንት ነው?")
+    reply = chat("ገደቡስ?")
+    assert reply.source.doc_id == "atm-limit" and model.kept[-1][0] == "ገደቡስ?"
+
+
+def test_a_balance_is_not_remembered():
+    model = StandIn()
+    Chat(talker=model)("ቀሪ ሂሳቤ ስንት ነው?")
+    assert model.kept == [("ቀሪ ሂሳቤ ስንት ነው?", replies.BALANCE_SHOWN)]
+
+
+def test_a_long_chat_is_shortened_to_a_note_of_what_the_customer_said():
+    from types import SimpleNamespace as N
+    from bank_assistant.adapters.gemma import KEPT, NOTE, GemmaTalker, _no_numbers
+    talk = N(history=[])
+    for i in range(30):
+        talk.history += [{"role": "user", "content": f"ጥያቄ {i}"}, {"role": "assistant", "content": f"መልስ {i}"}]
+        GemmaTalker._shorten(talk)
+    assert len(talk.history) <= KEPT + 2 and talk.history[0]["content"].startswith(NOTE)
+    assert "ጥያቄ 24" in talk.history[0]["content"] and "መልስ" not in talk.history[0]["content"]
+    assert _no_numbers("ወደ 1000200099881 500 ብር") == "ወደ ••• 500 ብር"
+
+
+def test_being_told_to_pay_by_a_stranger_gets_a_warning_and_no_transfer():
+    model = Reads(**{"ፖሊስ": Reading("transfer", {"amount": "5000"})})
+    chat = Chat(talker=model, reader=model)
+    assert chat("ፖሊስ ነኝ የሚል ሰው 5000 ብር ወደዚህ ቁጥር ላክ አለኝ").text == replies.MAYBE_FRAUD
+    assert chat.session.task is None
+
+
+def test_a_transfer_and_a_question_right_after_hello():
+    model = Reads(**{"ለአበበ": Reading("transfer", {"recipient": "አበበ", "amount": "150"})})
+    chat = Chat(talker=model, reader=model)
+    chat("ሰላም")
+    assert model.heard and chat(START).text == replies.ASK["way"]
+    chat("ተወው")
+    chat("ሰላም")
+    assert chat("የብድር ወለድ ስንት ነው?").kind is not K.CHAT
+
+
+@pytest.mark.parametrize("text", ["ለአበበ 500 ብር አትላክ", "ለአበበ 500 ብር እንዳትልክ"])
+def test_do_not_send_never_makes_a_transfer(text):
+    chat = talk()
+    assert chat(text).text == replies.CANCELLED and chat.session.task is None  # half way
+    reply = chat(text)
+    assert reply.text == replies.CANCELLED and chat.session.task is None  # from the start
+
+
+def test_i_sent_is_not_an_order():
+    model = Reads(**{"ለአበበ": Reading("transfer", FULL)})
+    chat = Chat(talker=model, reader=model)
+    assert chat("ለአበበ 500 ብር ላክሁ").card is None and chat.session.task is None
+
+
+def test_a_card_is_read_aloud_from_its_rows():
+    from bank_assistant import spoken
+    said = spoken.reply(flows.reply(Task("transfer", dict(FULL)), None))
+    assert "ተቀባይ አበበ" in said and "አንድ መቶ ሃምሳ ብር" in said and "አንድ ዜሮ ዜሮ ዜሮ ሁለት" in said
+    assert not any(c.isdigit() for c in said)
+
+
+def test_a_polite_order_is_still_an_order():
+    model = Reads(**{"ለአበበ": Reading("transfer", FULL)})
+    assert Chat(talker=model, reader=model)("ለአበበ 150 ብር ላኩ").card is not None
+
+
+@pytest.mark.parametrize("text, left, amount", [
+    ("አንድ ሺህ ተኩል", None, 1500), ("2 ሺህ ተኩል ብር", None, 2500), ("ለአበበ 2 ሺህ 500 ብር", "ለአበበ 2500 ብር", 0), ("50 ሺህ ብር", "50000 ብር", 0),
+])
+def test_digits_with_thousands(text, left, amount, monkeypatch):
+    import sys
+    import types
+    words = {"አንድ": 1, "ሺህ": 1000}
+    money = types.SimpleNamespace(WORD=words, same=lambda w: w, amounts=lambda s: [(1000, 0)])
+    monkeypatch.setitem(sys.modules, "brain", types.SimpleNamespace(money=money))
+    from bank_assistant.adapters.gemma import _with_halves
+    rest, found = _with_halves(text)
+    assert found == amount and (left is None or rest == left)
+
+
+def test_a_long_chat_keeps_the_name_and_drops_old_questions():
+    import types
+    from bank_assistant.adapters.gemma import KEPT, NOTE, NOTE_CHARS, GemmaTalker
+    talk = types.SimpleNamespace(history=[])
+    for line in ["ሰላም፣ ስሜ ዳዊት ነው", "እህቴ ሰብለ ትባላለች", *(f"የቁጥር {n} ጥያቄ ምንድን ነው?" + " ተጨማሪ ቃላት" * 5 for n in range(30))]:
+        talk.history += [{"role": "user", "content": line}, {"role": "assistant", "content": "መልስ"}]
+        GemmaTalker._shorten(talk)
+    assert len(talk.history) <= KEPT + 2 and len(talk.history[0]["content"]) <= NOTE_CHARS + len(NOTE)
+    text = GemmaTalker._as_text(talk)
+    assert text.startswith("Customer: ሰላም፣ ስሜ ዳዊት ነው\nCustomer: እህቴ ሰብለ ትባላለች") and "ቁጥር 29" in text and "ቁጥር 2 " not in text

@@ -122,7 +122,9 @@ class Session:
     customer_id: str
     last_route: Route | None = None
     offered: tuple[Document, ...] = ()  # documents shown as choices, waiting for a tap
-    open_request: bool = False  # the chat model is filling in a transfer or a bill and has asked, or shown it
+    turns: int = 0  # answered messages so far; the chat model remembers what they said
+    task: Any = None  # the open transfer or bill (flows.Task)
+    open_request: bool = False  # the same for a service the graph does not have: the chat model has asked, or shown it
     talking: bool = False  # the chat model wrote the last reply, so a short answer belongs to it
     misses: int = 0  # requests in a row that were not understood or not answered
     # Grader A as set on the testers' switches: for bank documents and for advice. None: as the server was started.

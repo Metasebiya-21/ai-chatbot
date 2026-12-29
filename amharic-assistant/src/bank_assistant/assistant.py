@@ -12,11 +12,11 @@ import hashlib
 import re
 import time
 
-from bank_assistant import balances, replies
+from bank_assistant import balances, flows, replies
 from bank_assistant.amharic import fold, mask, tokens
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, DocumentGrader, Retriever,
-                                  Router, Talker, TalkerUnavailable)
+                                  Reader, Router, Talker, TalkerUnavailable)
 
 MAX_CHARS = 500
 # Chosen on data/questions_eval.json "dev" and INJONGO "dev", not on the test splits.
@@ -34,6 +34,16 @@ ASKS = re.compile(r"እንዴት|ይቻላል|እችላለሁ|ለምን|ምን�
 # In the middle of a transfer these start something new; anything else is an answer for the transfer.
 NEW_REQUEST = re.compile(r"ቀሪ|ስንት|እንዴት|ምንድን|ለምን|ይቻላል|እችላለሁ|አሳየኝ|አሳዪኝ|ንገረኝ")
 # How the model asks for the next detail, and how it says that a request is cancelled or finished.
+# Words that point back into the conversation: him, her, this, that, another, "and ...?"
+REFERS = re.compile(r"(?:^|\s)(?:[ለከበየስ]?(?:እሱ|እሷ|እርሱ|እርሷ|እነሱ|ሱ|ሷ)|ይሄ|ይህ|ይሄን|ይህን|ያ|ያን|ያኛው|ሌላ|እና|ደግሞ|ቅድም)(?:ም|ን|ስ)?(?=\s|$|[?።፣])|ስ\s*[?？]?\s*$")
+RECALLS = re.compile(r"ስሜ ማን|ስሜን (?:ታ|ያ|አስታ)|ታስታውሳለህ|ታስታውሻለሽ|ያስታውሳሉ|ምን ብዬህ|ምን ብዬ ነበር|ነግሬህ ነበር|ቅድም ምን|ቅድም የ")
+# Someone else told the customer to pay. That is a story, often about fraud, and never an order.
+TOLD = re.compile(r"የሚል ሰው|የሚሉ ሰዎች|ላክ አለኝ|ላኪ አለኝ|ላክ አሉኝ|ክፈል አሉኝ|ላክ ብሎ|ላክ ብለው|ብሎ ደወለ|ብለው ደወሉ")
+DONT = re.compile(r"(?:^|\s)(?:አትላክ|አትላኪ|አትላኩ|እንዳትልክ|እንዳትልኪ|እንዳትልኩ|አትክፈል|አትክፈይ|አትክፈሉ|እንዳትከፍል|እንዳትከፍዪ|እንዳትከፍሉ|አታስተላልፍ|እንዳታስተላልፍ)")
+DONE = re.compile(r"(?:^|\s)(?:ላክሁ|ላክኩ|ልኬ\S*|ከፈልኩ\S*|ከፍዬ\S*|ከፍያለሁ|አስተላልፌ\S*|አስተላለፍኩ\S*)(?=\W|$)")
+STOP = re.compile(r"(?:^|\s)(?:ተወው|ተወዉ|ይቅር|ይቅርብኝ|ሰርዝ|ሰርዘው|ሰርዢው|ሰርዝልኝ|አልልክም)(?:\W|$)")
+YES = re.compile(r"(?:አዎ|እሺ|አረጋግጥ|አረጋግጣለሁ|ላክ|ላከው|ላኪው|ይላክ|ክፈል|ትክክል ነው)(?:[\s፣]+(?:አዎ|እሺ|ላክ|ላከው|ላኪው|ክፈል|ትክክል ነው))?")
+CHANGE = re.compile(r"(?:^|\s)አይ(?:\W|$)|ሳይሆን|ተሳስ|ማለቴ|አይደለም|ይሁን|ቀይር")
 WAITS = re.compile(r"[?？]|ወይስ|ይንገሩኝ|ያስገቡ")
 OVER = re.compile(r"ተሰር[ዟዞዝ]|ሌላ\s+(?:ምን|ነገር|የም)")
 
@@ -41,10 +51,11 @@ OVER = re.compile(r"ተሰር[ዟዞዝ]|ሌላ\s+(?:ምን|ነገር|የም)")
 class Assistant:
     def __init__(self, router: Router, retriever: Retriever, writer: AnswerWriter,
                  bank: BankAccounts, audit: AuditLog, talker: Talker | None = None,
-                 adviser: Adviser | None = None, grader: DocumentGrader | None = None) -> None:
+                 adviser: Adviser | None = None, grader: DocumentGrader | None = None,
+                 reader: Reader | None = None) -> None:
         self._router, self._retriever, self._writer = router, retriever, writer
         self._bank, self._audit, self._talker, self._adviser = bank, audit, talker, adviser
-        self._grader = grader
+        self._grader, self._reader = grader, reader
         self.start = replies.START  # requests to tap; a document set can bring its own
         # Fixed help for a lost card, so a customer in a hurry is not just told "not yet".
         self.lost_card: Document | None = None
@@ -55,9 +66,14 @@ class Assistant:
         if self._talker and self._talker.urgent(text):
             reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
         else:
-            reply = self._reply(session, text, trace)
-            if self._talker:
-                reply = self._with_talker(session, text, reply, trace)
+            meant = self._meant(session, text, trace)
+            recalled = self._recall(session, text, trace)
+            reply = recalled or self._reply(session, meant, trace)
+            if recalled:
+                self._remember(session, text, reply, trace)
+            elif self._talker:
+                reply = self._with_talker(session, meant, reply, trace)
+                self._remember(session, text, reply, trace)
         if reply.kind is ReplyKind.UNSURE:
             session.misses += 1
             if session.misses >= MISSES_BEFORE_HANDOFF:
@@ -76,12 +92,70 @@ class Assistant:
 
     # ---------- the chat model, when one is connected ----------
 
+    def _meant(self, session: Session, text: str, trace: Trace) -> str:
+        """What a follow-up such as "and the fee?" means in this conversation. Bank facts still come from the documents."""
+        if not self._talker or not session.turns or len(text) > MAX_CHARS or balances.writes_secret(text):
+            return text
+        if session.task and not session.task.paused or session.open_request or text == replies.RESUME.say:
+            return text  # the open question already says what the answer is about
+        words = tokens(text)
+        if not words or RECALLS.search(text) or not (len(words) <= 4 or REFERS.search(text)):
+            return text
+        if any(fold(d.title) == fold(text) for d in session.offered) or self._grader and self._grader.named(text):
+            return text
+        routing = self._router.route(text)
+        sure = routing.confidence >= ROUTE_CONFIDENCE
+        if (sure and routing.route in (Route.GREETING, Route.HUMAN, Route.CARD)
+                or sure and len(words) == 4 and not REFERS.search(text)
+                or balances.account_kind(text) and session.last_route is Route.BALANCE):
+            return text
+        with trace.step("memory") as d:
+            try:
+                meant = self._talker.resolve(session.session_id, text)
+            except (OSError, RuntimeError, KeyError, ValueError):
+                meant = text
+            d["read_as"] = mask(meant) if meant != text else "as written"
+        return meant
+
+    def _recall(self, session: Session, text: str, trace: Trace) -> Reply | None:
+        if not (self._talker and session.turns and RECALLS.search(text)) or len(text) > MAX_CHARS or balances.writes_secret(text):
+            return None
+        with trace.step("memory") as d:
+            try:
+                said = self._talker.recall(session.session_id, text)
+            except (OSError, RuntimeError, KeyError, ValueError):
+                said = None
+            d["found"] = "answered from the conversation" if said else "nothing"
+        return Reply(ReplyKind.CHAT, said) if said else None
+
+    def _remember(self, session: Session, text: str, reply: Reply, trace: Trace) -> None:
+        """Every turn is remembered except one that was refused, which can hold a PIN. A balance is never remembered."""
+        if reply.kind is ReplyKind.REFUSED:
+            return
+        session.turns += 1
+        if any(s["step"] == "chat model" for s in trace.steps):
+            return  # the model keeps its own turns
+        said = replies.BALANCE_SHOWN if reply.kind is ReplyKind.BALANCE else reply.text
+        if reply.card:
+            said = f"{said} " + "፣ ".join(f"{k} {v}" for k, v in reply.card.rows)
+        self._talker.remember(session.session_id, text, f"{reply.source.title}፦ {said}" if reply.source else said)
+
     def _with_talker(self, session: Session, text: str, ruled: Reply, trace: Trace) -> Reply:
+        if any(s["step"] == "task" and "asked" in s for s in trace.steps):  # the graph wrote this reply
+            session.talking = session.open_request = False
+            return ruled
+        reply = self._with_model(session, text, ruled, trace)
+        if session.task and reply.kind is not ReplyKind.REFUSED:  # answered something else half way: offer the way back
+            session.task.paused = True
+            reply.options = (*reply.options, replies.RESUME)
+        return reply
+
+    def _with_model(self, session: Session, text: str, ruled: Reply, trace: Trace) -> Reply:
         """The rules decide first. The model only takes over where they have no answer of their own.
 
         Balances, quoted documents, refusals and the handoff to staff always stay as the rules wrote them.
         """
-        talking, session.talking = session.talking, False
+        talking, session.talking = self._model_asked(session), False
         was_open, session.open_request = session.open_request, False
         if was_open and any(s.get("follow_up") == "an answer for the open request" for s in trace.steps):
             return self._talk(session, text, ruled, trace, open_request=True)
@@ -92,10 +166,16 @@ class Assistant:
                 and not self._talker.works_out(text) and not self._fitting(trace) and (advice := self._advice(session, text, trace))
                 and (gives_way or advice.kind is ReplyKind.CHAT)):  # titles to tap are better than "no advice"
             # The closest documents stay one tap away, in case the question was about the bank after all.
-            session.offered = session.offered[:2] if self._grader and advice.kind is ReplyKind.CHAT else ()
+            meant = {i for s in trace.steps for i in s.get("picked", ())}  # chosen by meaning, not for sharing a word
+            session.offered = tuple(o for o in session.offered if o.doc_id in meant)[:2] if advice.kind is ReplyKind.CHAT else ()
             advice.options = (*_choices(session.offered), *advice.options)
             return advice
         return self._talk(session, text, ruled, trace) if gives_way else ruled
+
+    def _model_asked(self, session: Session) -> bool:
+        """A short message now is an answer for the model. With memory only an open request counts: after "hello, how can
+        I help?" the next message is a new one, and a follow-up is read with the conversation instead."""
+        return session.open_request if self._reader else session.talking
 
     def _about_service(self, text: str, trace: Trace) -> bool:
         if not self._grader or not self._talker or self._talker.works_out(text):
@@ -185,6 +265,8 @@ class Assistant:
             d["found"] = "nothing"
             tapped = next((doc for doc in session.offered if fold(doc.title) == fold(text)), None)
             session.offered = ()
+        if session.task and (step := self._continue_task(session, text, trace)):
+            return step
         if tapped:
             session.last_route = Route.QUESTION
             return self._answer(text, tapped, trace)
@@ -197,6 +279,16 @@ class Assistant:
             routing = self._router.route(text)
             route, sure = routing.route, routing.confidence >= ROUTE_CONFIDENCE
             d.update(route=route.value, confidence=round(routing.confidence, 3))
+            if self._reader and route in (Route.TRANSFER, Route.BILL) and TOLD.search(text):
+                d["found"] = "someone else told the customer to pay"
+                session.last_route = Route.CARD  # like a lost card, the fixed words stay
+                return Reply(ReplyKind.HANDOFF, replies.MAYBE_FRAUD, options=(replies.SPECIALIST,))
+            if self._reader and DONT.search(text) and not ASKS.search(text):
+                d["found"] = "told not to send"  # whatever the router made of it
+                session.last_route = None
+                return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
+            if self._reader and route in (Route.TRANSFER, Route.BILL) and DONE.search(text):
+                sure, route, d["found"] = False, Route.OTHER, "already sent"  # news about the past, not an order
             if self._answers(session, text, route, sure):
                 d["follow_up"] = "an answer for the open request"
                 return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=self.start)
@@ -206,7 +298,7 @@ class Assistant:
         previous, session.last_route = session.last_route, route if sure else None
         if sure and route is Route.BALANCE:
             return self._balance(session, text, trace)
-        if sure and self._grader and route in (Route.TRANSFER, Route.BILL) and not _orders(text) and not session.talking:
+        if sure and self._grader and route in (Route.TRANSFER, Route.BILL) and not _orders(text) and not self._model_asked(session):
             found, near = self._second_look(session, text, self._retriever.search(text, 3), trace)
             if found:  # "can I pay for electricity here?" is a question, not a payment
                 session.last_route = Route.QUESTION
@@ -214,6 +306,9 @@ class Assistant:
             if near:
                 session.offered = near
                 return Reply(ReplyKind.UNSURE, replies.NOT_SURE, options=(*_choices(near), replies.SPECIALIST))
+        if (self._reader and not DONE.search(text) and route in (Route.TRANSFER, Route.BILL) and (sure or _orders(text)) and not session.open_request
+                and (step := self._start_task(session, text, trace))):
+            return step
         if sure and route in replies.LATER:
             return self._later(session, text, route, trace)
         if sure and route is Route.HUMAN:
@@ -248,6 +343,71 @@ class Assistant:
                 and balances.account_kind(text) is not None
                 and not any(w in fold(text) for w in balances.NOT_FOLLOW_UP))
 
+    # ---------- transfers and bills: the graph in flows.py ----------
+
+    def _start_task(self, session: Session, text: str, trace: Trace) -> Reply | None:
+        reading = self._read(text, None, trace)
+        if reading is None or reading.kind is None:
+            return None
+        session.task = flows.Task(reading.kind, said=[text])
+        return self._step(session, reading.details, trace)
+
+    def _continue_task(self, session: Session, text: str, trace: Trace) -> Reply | None:
+        """The open task sees a message before the router does. None: the message is about something else."""
+        task = session.task
+        if STOP.search(text) or DONT.search(text):
+            session.task = None
+            with trace.step("task", kind=task.kind, asked="cancelled"):
+                return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
+        if text == replies.RESUME.say:
+            return self._step(session, {}, trace)
+        if task.asked == flows.REVIEW and not task.paused and YES.fullmatch(text.strip(" ።.!")):
+            session.task = None
+            with trace.step("task", kind=task.kind, asked="confirmed, nothing sent"):
+                return Reply(ReplyKind.CHAT, replies.CONFIRMED)
+        routing = self._router.route(text)
+        sure = routing.confidence >= ROUTE_CONFIDENCE
+        if NEW_REQUEST.search(text) or DONE.search(text) or sure and routing.route in (Route.CARD, Route.HUMAN):
+            return None
+        reading = self._read(text, task, trace)
+        if reading is None:
+            return None
+        if ORDER.search(text) and not CHANGE.search(text) and reading.kind and (
+                reading.kind != task.kind or task.details.get("recipient", reading.details.get("recipient")) != reading.details.get("recipient")
+                or "bill" in reading.details and "bill" in task.details):
+            session.task = flows.Task(reading.kind, said=[text])  # "send Sara 200" in the middle of another one
+            return self._step(session, reading.details, trace)
+        if task.paused and not reading.details:
+            return None
+        task.said = [*task.said, text][-4:]
+        return self._step(session, reading.details, trace, caught=bool(reading.details))
+
+    def _read(self, text: str, task: flows.Task | None, trace: Trace) -> flows.Reading | None:
+        with trace.step("read") as d:
+            try:
+                reading = self._reader.read(text, task)
+            except (OSError, RuntimeError, KeyError, ValueError):
+                d["result"] = "failed"
+                return None
+            d["found"] = sorted(reading.details) if reading else "not for the graph"  # names of details, not their values
+        return reading
+
+    def _step(self, session: Session, details: dict[str, str], trace: Trace, caught: bool = True) -> Reply:
+        task = session.task
+        flows.update(task, details)
+        try:
+            held = self._bank.accounts(session.customer_id)
+            balance = max((a.available for a in held if a.status == "active" and a.currency == "ETB"), default=None)
+        except BankUnavailable:
+            balance = None
+        with trace.step("task", kind=task.kind) as d:
+            reply = flows.reply(task, balance)
+            d["known"], d["asked"] = sorted(task.details), task.asked
+        session.last_route = None
+        if not caught:
+            reply.text = f"{replies.NOT_CAUGHT} {reply.text}"
+        return reply
+
     # ---------- balance path ----------
 
     def _balance(self, session: Session, text: str, trace: Trace) -> Reply:
@@ -279,7 +439,7 @@ class Assistant:
         with trace.step("search") as d:
             hits = self._retriever.search(text, 3)
             d["found"] = [f"{h.document.doc_id} {h.score:.2f}" for h in hits]
-        if self._grader and not (session.talking and len(tokens(text)) <= 3):  # a short answer is for the model
+        if self._grader and not (self._model_asked(session) and len(tokens(text)) <= 3):  # a short answer is for the model
             found, near = self._second_look(session, text, hits, trace)
             if found:
                 return self._answer(text, found, trace)

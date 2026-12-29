@@ -62,3 +62,30 @@ def balance(accounts: list[Account]) -> str:
 
 def account_not_held(wanted: str) -> str:
     return NOT_HELD.format(wanted=wanted)
+
+# ---------- transfers and bills, one question at a time (flows.py) ----------
+ASK = {
+    "recipient": "ለማን ልላክ?",
+    "amount": "ስንት ብር ነው?",
+    "way": "በዚሁ ባንክ ሂሳብ ነው፣ ወደ ሌላ ባንክ ነው ወይስ በስልክ ቁጥር?",
+    "bank": "ወደ የትኛው ባንክ ነው?",
+    "wallet": "ወደ የትኛው ዋሌት ነው?",
+    "number": "እባክዎ የተቀባዩን የሂሳብ ቁጥር ይንገሩኝ።",
+    "bill": "የምን ክፍያ ነው? ለምሳሌ የመብራት፣ የውሃ ወይም የኢንተርኔት።",
+}
+ASK_PHONE = "እባክዎ የተቀባዩን ስልክ ቁጥር ይንገሩኝ።"
+WAYS = (Option("በዚሁ ባንክ", "በዚሁ ባንክ"), Option("ወደ ሌላ ባንክ", "ወደ ሌላ ባንክ"), Option("በስልክ ቁጥር", "በስልክ ቁጥር"))
+NOT_ENOUGH = "በሂሳብዎ ያለው ገንዘብ ለዚህ አይበቃም።"
+REVIEW_TRANSFER = "የዝውውሩ ዝርዝር ይህ ነው። እባክዎ ያረጋግጡ።"
+REVIEW_BILL = "የክፍያው ዝርዝር ይህ ነው። እባክዎ ያረጋግጡ።"
+SERVICE = {"own": "በባንኩ ውስጥ መላክ", "other": "ወደ ሌላ ባንክ መላክ", "phone": "በስልክ ቁጥር መላክ", "wallet": "ወደ ዋሌት መላክ",
+           "bill": "የቢል ክፍያ"}
+ROWS = {"recipient": "ተቀባይ", "bank": "ባንክ", "wallet": "ዋሌት", "number": "የሂሳብ ቁጥር", "amount": "መጠን", "bill": "የክፍያ ዓይነት",
+        "from": "ከሂሳብ"}
+PHONE_ROW = "ስልክ ቁጥር"
+CANCELLED = "እሺ፣ ተሰርዟል። ምንም አልተላከም።"
+CONFIRMED = "ይህ ማሳያ ስለሆነ ምንም አልተላከም። በእውነተኛው መተግበሪያ እዚህ ላይ በፒንዎ ያጸድቃሉ።"
+MAYBE_FRAUD = "ይጠንቀቁ፣ ይህ ማጭበርበር ሊሆን ይችላል። ማንም ቢጠይቅዎት ገንዘብ አይላኩ፣ ፒንዎን ወይም ኮድ አይንገሩ። በመጀመሪያ ባለሙያችንን ያማክሩ።"
+BALANCE_SHOWN = "ቀሪ ሂሳብ በመተግበሪያው ታይቷል።"  # what is remembered of a balance: that it was shown
+RESUME = Option("የጀመርኩትን ቀጥል", "የጀመርኩትን ቀጥል")
+NOT_CAUGHT = "ይቅርታ፣ አልያዝኩትም።"

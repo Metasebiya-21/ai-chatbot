@@ -91,8 +91,21 @@ text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed
 6. **Handoff:** after two requests in a row that it could not answer, it offers bank staff.
 7. **Audit:** one JSON line per message, with every step and its time.
 
-With a chat model (`adapters/gemma.py`), `_with_talker` runs after the rules. The model only replies to greetings,
-transfers, bills and messages the rules could not place. Balances, quoted documents, refusals, lost cards, spending and
+With a chat model (`adapters/gemma.py`), three things happen before the router:
+
+1. **Memory** (`_meant`, `resolve`): a short follow-up is rewritten with what it refers to ("ክፍያውስ?" after an overdraft
+   question becomes a question about the overdraft fee), then routed like any other message. A rewrite that brings in a
+   new word is thrown away. A question about the chat itself ("do you remember my name?") goes to `recall`. The model
+   sees about five turns; of older ones it keeps a note of the customer's words. Refused turns (PINs), balances and
+   account numbers are never remembered. Memory lasts for one session.
+2. **Open task** (`flows.py`, `_continue_task`): transfers and bills are a small state graph. The task holds the details
+   so far and the question just asked. The model only reads details out of the words (`read`); the code picks the next
+   step and writes every question. Another question half way is answered and the task waits. Nothing can be sent.
+3. **About** (`about_service`): a question about the bank gets a document, titles to tap or "no answer", never the
+   model's own knowledge or general advice.
+
+`_with_talker` runs after the rules. The model only replies to greetings, other services such as airtime, and messages the
+rules could not place. Balances, quoted documents, refusals, lost cards, spending and
 any question that a document is near stay with the rules, because the model made up a bank service when asked about one.
 It can fill in a request as a `Card` to look at; nothing can send it.
 
@@ -131,6 +144,7 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 | `assistant.py` | The order of decisions. Start here |
 | `ports.py` | A Protocol for each replaceable part. To swap a model or the bank API, write an adapter and wire it in `build.py` (speech and voice: `api/app.py`) |
 | `models.py` | Data shared by every part: `Route`, `ReplyKind`, `Reply`, `Session`, `Trace` |
+| `flows.py` | The transfer and bill graph: steps, next question, what a changed detail clears |
 | `replies.py` | Every fixed Amharic sentence. New ones go here, not in the logic |
 | `amharic.py` | Folds letters that sound the same, stems words, masks numbers for the log |
 | `adapters/` | Hohe, Chatterbox, the made-up bank, the audit log |

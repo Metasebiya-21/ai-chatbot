@@ -16,6 +16,15 @@ class StandIn:
         self.said, self.heard = list(said), []
         self.urgent = self.works_out = lambda text: False
 
+    def remember(self, session_id, text, said):
+        self.kept = [*getattr(self, "kept", []), (text, said)]
+
+    def resolve(self, session_id, text):
+        return getattr(self, "meant", {}).get(text, text)
+
+    def recall(self, session_id, text):
+        return None
+
     def talk(self, session_id, text, accounts):
         self.heard.append((text, [str(a.available) for a in accounts]))
         said = self.said.pop(0) if self.said else Talked("እሺ።")

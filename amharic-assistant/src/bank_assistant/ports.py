@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+from bank_assistant.flows import Reading, Task
 from bank_assistant.models import Account, Document, Hit, Routing, Talked, Transcript
 
 
@@ -46,11 +47,28 @@ class Talker(Protocol):
 
     def talk(self, session_id: str, text: str, accounts: list[Account]) -> Talked: ...
 
+    def remember(self, session_id: str, text: str, said: str) -> None:
+        """Adds a turn that the rules answered to the conversation."""
+
+    def recall(self, session_id: str, text: str) -> str | None:
+        """Answers a question about the conversation itself, from the conversation only."""
+
+    def resolve(self, session_id: str, text: str) -> str:
+        """The message with what it refers to earlier in the conversation put in, or unchanged."""
+
     def urgent(self, text: str) -> bool:
         """True for words about suicide or self-harm, which no document or balance should answer."""
 
     def works_out(self, text: str) -> bool:
         """True for a sum, which the talker's own code works out."""
+
+
+class Reader(Protocol):
+    """Reads one message of a transfer or a bill into details. It decides nothing: flows.py picks the next step."""
+
+    def read(self, text: str, task: Task | None) -> Reading | None:
+        """None when the message is not for the graph, such as a possible fraud or a service the graph does not have."""
+        ...
 
 
 class Adviser(Protocol):

@@ -209,7 +209,7 @@ def _default_app() -> FastAPI:
             grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge), grades=grader_a,
                              judge=talker.judge)
             switches = {"documents": grader_a, **switches}
-    assistant = build_assistant(data, bank, audit, talker=talker, adviser=adviser, grader=grader,
+    assistant = build_assistant(data, bank, audit, talker=talker, reader=talker, adviser=adviser, grader=grader,
                                 documents_file=Path(documents) if documents else None)
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
                       switches)

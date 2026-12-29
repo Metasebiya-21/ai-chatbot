@@ -23,11 +23,93 @@ from decimal import Decimal
 from pathlib import Path
 
 from bank_assistant.amharic import tokens
+from bank_assistant.flows import OTHER, OWN, PHONE, WALLET, Reading, Task
 from bank_assistant.models import Account, Card, Document, Talked
 from bank_assistant.ports import TalkerUnavailable
 
 CONVERSATIONS_KEPT = 200
 WHICH_WAY = "በዚሁ ባንክ ሂሳብ ነው፣ ወደ ሌላ ባንክ ነው ወይስ በስልክ ቁጥር?"
+
+
+READ = """You read messages to an Amharic bank app. Copy details out of the customer's LAST message only. Copy the words as written, without ለ or ወደ in front. Never guess.
+Answer with one line of JSON:
+{{"service": "send" | "bill" | "other", "recipient": who gets the money or null, "bank": name of another bank or null, "wallet": name of a mobile wallet or null, "bill": what is being paid for or null}}
+"other" is for airtime, paying a shop, asking someone for money, a savings plan or anything else.
+
+LAST: ለእናቴ 500 ብር ላክላት
+{{"service": "send", "recipient": "እናቴ", "bank": null, "wallet": null, "bill": null}}
+LAST: የውሃ ክፍያ ክፈልልኝ
+{{"service": "bill", "recipient": null, "bank": null, "wallet": null, "bill": "የውሃ"}}
+OPEN REQUEST: send, known: recipient, amount. ASKED: bank
+LAST: ጮራ
+{{"service": "send", "recipient": null, "bank": "ጮራ", "wallet": null, "bill": null}}
+OPEN REQUEST: send, known: recipient, amount, way. ASKED: number
+LAST: ይቅርታ ለከበደ ማለቴ ነው
+{{"service": "send", "recipient": "ከበደ", "bank": null, "wallet": null, "bill": null}}
+LAST: የመቶ ብር ካርድ ሙላልኝ
+{{"service": "other", "recipient": null, "bank": null, "wallet": null, "bill": null}}
+
+{context}LAST: {text}
+"""
+# What the code can read without the model.
+WAYS = ((OTHER, re.compile(r"ሌላ\s*ባንክ|ሌላ ባንክ")), (OWN, re.compile(r"በዚሁ|በዚህ ባንክ|እዚሁ|እዚህ ባንክ|ይሄው ባንክ|ይኸው ባንክ|በባንኩ ውስጥ")),
+        (PHONE, re.compile(r"በስልክ|ስልክ ቁጥ")), (WALLET, re.compile(r"ዋሌት")))
+FROM = re.compile(r"(?:^|\s)(ከ\S+(?:\s+ሂሳቤ?)?)(?=\s|$)")
+FILLER = re.compile(r"\b(?:በዚሁ|በዚህ|እዚሁ|እዚህ|ባንክ|ሂሳብ|ወደ|ሌላ|በስልክ|ስልክ|ቁጥር|ብር|ነው|ይሁን|አይ|አዎ|እሺ|ላይ|ውስጥ|በባንኩ|ሂሳቤ)\b|[\W\d]+")
+
+
+DONT_KNOW = re.compile(r"አላውቅ|አላስታ|የለኝም|ምን")
+
+RESOLVE = """You help an Amharic bank app follow a conversation. Rewrite the customer's LAST message so that it can be understood without the chat: put in the person, amount or topic it refers to, in the words of the chat. If it already makes sense alone, or starts a new topic, repeat it unchanged. Do not answer it. Add nothing that was not said. Write only the message, in Amharic.
+
+CHAT:
+Customer: የቁጠባ ደብተር ጠፋብኝ
+App: ወደ ቅርንጫፍ ይሂዱ።
+LAST: ስንት ያስከፍላል?
+REWRITTEN: የጠፋ የቁጠባ ደብተር ለመተካት ስንት ያስከፍላል?
+
+CHAT:
+Customer: ለወንድሜ 200 ብር ላክ
+App: ይህ ማሳያ ነው።
+LAST: ለእሱ ሌላ 100 ላክለት
+REWRITTEN: ለወንድሜ ሌላ 100 ብር ላክለት
+
+CHAT:
+Customer: ለልጄ ሂሳብ መክፈት እችላለሁ?
+App: አዎ፣ በቅርንጫፍ መክፈት ይችላሉ።
+LAST: ለእናቴስ?
+REWRITTEN: ለእናቴ ሂሳብ መክፈት እችላለሁ?
+
+CHAT:
+Customer: ካርዴ በማሽኑ ውስጥ ቀረ
+App: ወደ ቅርንጫፉ ይደውሉ።
+LAST: መቼ ይመለሳል?
+REWRITTEN: በማሽኑ ውስጥ የቀረው ካርዴ መቼ ይመለሳል?
+
+CHAT:
+Customer: የቼክ ደብተር እፈልጋለሁ
+App: በቅርንጫፍ ይጠይቁ።
+LAST: ሰላም ዋልክ
+REWRITTEN: ሰላም ዋልክ
+
+CHAT:
+{chat}
+LAST: {text}
+REWRITTEN:"""
+RECALL = """You are an Amharic bank app. The customer asks about something said earlier in this chat. Answer in one short Amharic sentence, only from the chat, and address the customer politely (እርስዎ, ስምዎ, ነግረውኛል). If it was not said, say that they have not told you. Never give a balance.
+
+CHAT:
+{chat}
+{facts}
+QUESTION: {text}
+ANSWER:"""
+JOINING = re.compile("ስንት|ነው|ናቸው|ምን|እንዴት|መቼ|የት|ለምን|ይቻላል|እችላለሁ|ይችላል|አለ|ስለ|ላይ|ውስጥ|ለ?ማግኘት|ጊዜ")
+KEPT = 10  # messages the model sees in full, about five turns; of older ones only the customer's own words are kept
+NOTE = "ቀደም ብዬ ያልኳቸው፦ "
+NOTED = "እሺ፣ አስታውሳለሁ።"
+NOTE_CHARS = 500
+NAME = re.compile(r"(?:^|\s)ስሜ(?=\s)(?!.*[?？])")
+ABOUT_ME = re.compile(r"ነኝ|አለኝ|አሉኝ|(?:^|\s)[ለከየ]?(?:ልጄ|ልጆቼ|እህቴ|ወንድሜ|እናቴ|አባቴ|ባለቤቴ|ባሌ|ሚስቴ|ጓደኛዬ|ደሞዜ|ሥራዬ|ስራዬ)|እፈልጋለሁ|ልገዛ|ለመግዛት")
 
 
 class GemmaTalker:
@@ -48,10 +130,12 @@ class GemmaTalker:
             while len(self._talks) > CONVERSATIONS_KEPT:
                 self._talks.pop(next(iter(self._talks)))
             self._tell_balance(talk, accounts)
+            self._shorten(talk)
+            before = list(talk.history)
             try:
                 said = talk.turn(text)
             except (OSError, RuntimeError, KeyError, ValueError) as e:
-                self._talks.pop(session_id, None)
+                talk.history = before
                 raise TalkerUnavailable from e
         if not said["card"] and "የትኛው ባንክ" in said["text"] and not self._bank_named(talk):
             # Nobody said that it goes to another bank. The model must see the question that was really asked.
@@ -60,11 +144,134 @@ class GemmaTalker:
         card = said["card"] and Card(said["card"]["service"], tuple((k, v) for k, v in said["card"]["rows"]))
         return Talked(said["text"], card or None, said["why"])
 
+    def read(self, text: str, task: Task | None) -> Reading | None:
+        """The details in one message. Code reads numbers, amounts and ways; the model reads names, and only names said."""
+        chat, money = self._chat, self._chat.money
+        if chat.safe.must_warn(text):
+            return None  # possible fraud: the model's own warning answers
+        found: dict[str, str] = {}
+        asked = task.asked if task else None
+        number, rest, _ = chat.account.find(text, asked == "number")
+        if number:
+            found["number"] = number
+            if chat.account.is_phone(number):
+                if not (task and task.details.get("way") == WALLET):
+                    found["way"] = PHONE
+            elif chat.OWN.fullmatch(number) and not (task and task.details.get("way")):
+                found["way"] = OWN
+        rest, halves = _with_halves(rest)
+        amounts = [halves] if halves else [n for n, _ in money.amounts(rest)]
+        if re.search(r"ተኩል|ግማሽ", rest):
+            amounts = []  # half of something that was not understood: ask again rather than take a part of it
+        elif not amounts and asked == "amount":
+            amounts = sorted(self._chat.app_check.spoken_numbers(rest)) or [int(n) for n in re.findall(r"\d+", rest)]
+        if amounts and amounts[-1]:
+            found["amount"] = str(amounts[-1])  # "not 150, 300": the last one counts
+        if way := next((w for w, words in WAYS if words.search(rest)), None):
+            found["way"] = way
+        left = " ".join(w for w in FILLER.sub(" ", rest).split() if money.same(w) not in money.WORD)
+        if task and (source := FROM.search(rest)) and re.search(r"ሂሳቤ|ቁጠባ|ተንቀሳቃሽ", source[1]):
+            found["from"] = source[1][1:]
+            left = left.replace(source[1].split()[0], "").strip()
+        if task and not left:
+            return Reading(task.kind, found, whole=True)
+        if asked in ("bank", "wallet", "bill") and not found and len(left.split()) <= 3 and not DONT_KNOW.search(left):
+            return Reading(task.kind, {asked: left}, whole=True)  # the question says what a short answer is
+        words = self._read_names(rest, task)
+        if words["service"] == "other" and not task:
+            return None
+        kind = {"send": "transfer", "bill": "bill"}.get(words["service"]) or (task.kind if task else None)
+        for name in ("bill",) if kind == "bill" else ("recipient", "bank", "wallet"):
+            value = words.get(name)
+            if value and self._chat.app_check.heard(value, rest) and not money.numbers(value):
+                found[name] = value
+        if "wallet" in found:
+            found["way"] = WALLET
+        elif "bank" in found:
+            found["way"] = OTHER
+        return Reading(kind, found)
+
+    def _read_names(self, text: str, task: Task | None) -> dict:
+        context = ""
+        if task:
+            service = "send" if task.kind == "transfer" else "bill"
+            context = (f"EARLIER: {' / '.join(task.said)}\nOPEN REQUEST: {service}, known: {', '.join(task.details) or 'nothing'}. "
+                       f"ASKED: {task.asked}\n")
+        said = self.complete([{"role": "user", "content": READ.format(context=context, text=text)}], 90, scale=0)
+        line = re.search(r"\{.*?\}", said, re.S)
+        read = json.loads(line[0]) if line else {}
+        return {"service": "other", **{k: v for k, v in read.items() if isinstance(v, str) and v.strip()}}
+
     @staticmethod
     def _bank_named(talk) -> bool:
         """The customer mentioned a bank, or gave an account number, somewhere in this conversation."""
         said = " ".join(m["content"] for m in talk.history if m["role"] == "user")
         return bool(re.search(r"ባንክ|\d{8,}", said)) or bool(talk.number)
+
+    def remember(self, session_id: str, text: str, said: str) -> None:
+        """A turn that the rules answered, so that the model knows the whole conversation and not only its own part."""
+        with self._lock:
+            talk = self._talks.setdefault(session_id, None) or self._chat.Talk()
+            self._talks[session_id] = talk
+            talk.history += [{"role": "user", "content": _no_numbers(text)}, {"role": "assistant", "content": _no_numbers(said)}]
+            self._shorten(talk)
+
+    def resolve(self, session_id: str, text: str) -> str:
+        """The message with what it refers to put in: "and the fee?" becomes a question about the overdraft fee."""
+        talk = self._talks.get(session_id)
+        if not talk or not talk.history:
+            return text
+        chat = self._as_text(talk)
+        said = self.complete([{"role": "user", "content": RESOLVE.format(chat=chat, text=text)}], 60, scale=0)
+        said = said.strip().split("\n")[0].strip()
+        money, known = self._chat.money, f"{chat} . {text}"
+        if not said or len(said) > 200 or money.numbers(said) - money.numbers(known):
+            return text
+        stems = {w[:3] for w in tokens(known)} | {w[1:4] for w in tokens(known)}
+        new = [w for w in tokens(said) if w[:3] not in stems and w[1:4] not in stems and not JOINING.match(w)]
+        return text if new else said  # small joining words may be new, a new subject may not
+
+    def recall(self, session_id: str, text: str) -> str | None:
+        """Answers a question about the conversation itself, such as "do you remember my name?"."""
+        talk = self._talks.get(session_id)
+        if not talk or not talk.history:
+            return None
+        chat = self._as_text(talk)
+        own = [line.partition(": ")[2] for line in chat.split("\n") if line.startswith("Customer: ")]
+        wanted = NAME if re.search(r"ስሜ|ማን ነኝ", text) else ABOUT_ME  # shown again, because the model overlooks them
+        facts = "\n".join(f"- {line}" for line in own if wanted.search(line))
+        facts = facts and f"\nWHAT THE CUSTOMER TOLD ABOUT THEMSELVES IN THIS CHAT:\n{facts}\n"
+        said = self.complete([{"role": "user", "content": RECALL.format(chat=chat, facts=facts, text=text)}], 80, scale=0)
+        said = re.sub(r"[*_#`]", "", said).strip().split("\n")[0].strip()
+        money = self._chat.money
+        return None if not said or money.numbers(said) - money.numbers(f"{chat} . {text}") else said
+
+    @staticmethod
+    def _as_text(talk) -> str:
+        """The chat as lines. The note becomes ordinary lines again: the model overlooked a name inside one long note."""
+        who, lines = {"user": "Customer", "assistant": "App"}, []
+        for m in talk.history:
+            if m["content"].startswith(NOTE):
+                lines += [f"Customer: {said}" for said in m["content"].removeprefix(NOTE).split(" / ")]
+            elif m["content"] != NOTED:
+                lines.append(f"{who[m['role']]}: {m['content'].partition(chr(10) + '>>')[0][:200]}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _shorten(talk) -> None:
+        """A long chat costs memory and time. Older turns become one note: what the customer said, not what was answered."""
+        if len(talk.history) <= KEPT + 2:
+            return
+        old, talk.history = talk.history[:-KEPT], talk.history[-KEPT:]
+        said: list[str] = []
+        for m in old:
+            if m["role"] == "user":
+                note = m["content"].startswith(NOTE)
+                said += m["content"].removeprefix(NOTE).split(" / ") if note else [m["content"].replace(" / ", " ")[:100]]
+        while len(" / ".join(said)) > NOTE_CHARS and len(said) > 1:
+            # Questions go first and what customers told about themselves goes last, the name last of all.
+            said.remove(min(said, key=lambda line: 2 if NAME.search(line) else 1 if ABOUT_ME.search(line) else 0))
+        talk.history[:0] = [{"role": "user", "content": NOTE + " / ".join(said)}, {"role": "assistant", "content": NOTED}]
 
     def urgent(self, text: str) -> bool:
         return bool(self._chat.fixed.DESPAIR.search(self._chat.money.same(text).lower()))
@@ -122,6 +329,43 @@ MESSAGE: ዛሬ በጣም ደክሞኛል
 ANSWER: C
 MESSAGE: {question}
 ANSWER:"""
+
+
+HALF = re.compile(r"((?:[\w,]+\s+)*?[\w,]+\s+(?:መቶ|ሺህ|ሺ|ሽህ|ሚሊዮን))\s+(?:ተኩል|ከግማሽ)")
+
+
+SCALE = re.compile(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(መቶ|ሺህ|ሺ|ሽህ|ሚሊዮን)(?:\s+(\d{1,3})(?![\d,.]))?")
+
+
+def _in_digits(text: str) -> str:
+    """2 ሺህ 500 -> 2500 and 50 ሺህ -> 50000, which the model's own code reads as 1000."""
+    def one(m: re.Match[str]) -> str:
+        n = float(m[1].replace(",", "")) * {"መቶ": 100, "ሚሊዮን": 10**6}.get(m[2], 1000) + int(m[3] or 0)
+        return f"{int(n)}"
+    return SCALE.sub(one, text)
+
+
+def _with_halves(text: str) -> tuple[str, int]:
+    """አንድ ሺህ ተኩል is 1,500: the text without it, and the amount. 0 when there is no such amount."""
+    from brain import money
+    if m := re.search(r"(\d[\d,]*)\s*(መቶ|ሺህ|ሺ|ሽህ|ሚሊዮን)\s+(?:ተኩል|ከግማሽ)", text):
+        scale = {"መቶ": 100, "ሚሊዮን": 10**6}.get(m[2], 1000)
+        return text.replace(m[0], " "), int(m[1].replace(",", "")) * scale + scale // 2
+    if not (m := HALF.search(text)):
+        return _in_digits(text), 0
+    words = m[1].split()
+    scale = {"መቶ": 100, "ሚሊዮን": 10**6}.get(words[-1], 1000)
+    for start in range(len(words) - 1):  # the longest run in front of ተኩል that is one clear number
+        run = " ".join(words[start:])
+        read = {n for n, _ in money.amounts(run + " ብር")}
+        if len(read) == 1 and None not in read and all(money.same(w) in money.WORD or w[0].isdigit() for w in words[start:]):
+            return text.replace(m[0].removeprefix(" ".join(words[:start])).strip(), " "), read.pop() + scale // 2
+    return text, 0
+
+
+def _no_numbers(text: str) -> str:
+    """Account and phone numbers stay out of what the model remembers. Amounts stay in."""
+    return re.sub(r"\d{8,}|(?:\d{2,4}[ -]){3,}\d{1,4}", "•••", text)
 
 
 class SwitchedAdvice:
