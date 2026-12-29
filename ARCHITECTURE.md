@@ -295,7 +295,8 @@ stateDiagram-v2
 4. **Question path:** finds the best public document. It quotes it if the match is clear, offers the closest titles to
    tap if not, and says so when there is no answer.
 5. **Everything else:** transfers, card blocks, bills and spending are recognised, and the customer is told they are not
-   available yet. The code has no way to change an account.
+   available yet. The code has no way to change an account. (With the chat model, transfers and bills become a card to look
+   at. See below.)
 
 **With the chat model connected** (`adapters/gemma.py`), the rules still decide first. The model then replies to
 greetings, transfers, bills and messages the rules could not place, and it can ask for what is missing over several
