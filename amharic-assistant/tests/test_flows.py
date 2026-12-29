@@ -199,3 +199,9 @@ def test_a_long_chat_keeps_the_name_and_drops_old_questions():
     assert len(talk.history) <= KEPT + 2 and len(talk.history[0]["content"]) <= NOTE_CHARS + len(NOTE)
     text = GemmaTalker._as_text(talk)
     assert text.startswith("Customer: ሰላም፣ ስሜ ዳዊት ነው\nCustomer: እህቴ ሰብለ ትባላለች") and "ቁጥር 29" in text and "ቁጥር 2 " not in text
+
+
+def test_a_bare_transfer_request_gets_the_first_question_without_the_model(monkeypatch):
+    monkeypatch.setattr(Reads, "read", lambda *_: pytest.fail("nothing to read here"))
+    chat = Chat(talker=Reads(), reader=Reads())
+    assert chat("ትራንስፈር አድርግ").text == replies.ASK["recipient"]

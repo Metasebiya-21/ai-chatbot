@@ -2,7 +2,7 @@
 
     uv run uvicorn bank_assistant.api.app:app --port 8000
 
-Set ASSISTANT_HOHE_DIR to a downloaded Hohe model to turn the microphone on, and ASSISTANT_VOICE_DIR
+Set ASSISTANT_SCRIBE_DIR to Addis Scribe (or ASSISTANT_HOHE_DIR to Hohe) to turn the microphone on, and ASSISTANT_VOICE_DIR
 with ASSISTANT_VOICE_BASE_DIR to downloaded Chatterbox models to read replies aloud.
 """
 
@@ -28,7 +28,7 @@ from bank_assistant.adapters.audit import JsonlAudit
 from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.assistant import MAX_CHARS, Assistant
 from bank_assistant.build import build_assistant
-from bank_assistant.models import Session
+from bank_assistant.models import Session, Transcript
 from bank_assistant import gemination, replies, spoken
 from bank_assistant.ports import SpeechToText, TextToSpeech
 from bank_assistant.wire import to_json
@@ -79,10 +79,13 @@ class AskRequest(BaseModel):
 
 
 def _speech_from_env() -> SpeechToText | None:
-    if not (folder := os.getenv("ASSISTANT_HOHE_DIR")):
-        return None
-    from bank_assistant.adapters.hohe import HoheSpeech
-    return HoheSpeech(Path(folder))
+    if folder := os.getenv("ASSISTANT_HOHE_DIR"):
+        from bank_assistant.adapters.hohe import HoheSpeech
+        return HoheSpeech(Path(folder))
+    if folder := os.getenv("ASSISTANT_SCRIBE_DIR"):
+        from bank_assistant.adapters.scribe import ScribeSpeech
+        return ScribeSpeech(Path(folder))
+    return None
 
 
 def _voice_from_env(speech) -> TextToSpeech | None:
@@ -91,15 +94,18 @@ def _voice_from_env(speech) -> TextToSpeech | None:
         return None
     from bank_assistant.adapters.chatterbox import ChatterboxVoice
     doubled = gemination.load(ROOT / "data" / "gemination.json")
-    return ChatterboxVoice(Path(model), Path(base), Path(sample) if sample else None, speech, doubled)
+    aligner = speech if hasattr(speech, "letter_times") else None  # only Hohe says when each letter is heard
+    return ChatterboxVoice(Path(model), Path(base), Path(sample) if sample else None, aligner, doubled)
 
 
-class LateVoice:
-    """The voice while run.sh still installs it: the chat starts without it, and it turns on by itself."""
+class Late:
+    """The voice or the microphone while run.sh still installs it: the chat starts without it, and it turns on by itself."""
 
-    def __init__(self, ready: Path, status: Path | None, load: Callable[[], TextToSpeech | None]) -> None:
+    name = ""
+
+    def __init__(self, ready: Path, status: Path | None, load: Callable[[], Any]) -> None:
         self._ready, self._status, self._load = ready, status, load
-        self._voice: TextToSpeech | None = None
+        self._model: Any = None
         self._failed = False
         threading.Thread(target=self._wait, daemon=True).start()
 
@@ -108,32 +114,54 @@ class LateVoice:
             time.sleep(3)
         importlib.invalidate_caches()  # the packages were installed after this program started
         try:
-            self._voice = self._load()
+            self._model = self._load()
         except Exception as e:  # the chat must go on
             self._failed = True
-            print(f"The voice could not be loaded: {e!r}. Restart with bash run.sh.", flush=True)
+            print(f"The {self.name} could not be loaded: {e!r}. Restart with bash run.sh.", flush=True)
 
     @property
     def waiting(self) -> str:
-        """What the screen says while there is no voice. Empty when it is on."""
-        if self._voice:
+        """What the screen says until it is on. Then empty."""
+        if self._model:
             return ""
         if self._failed:
-            return "The voice could not be loaded. Restart with bash run.sh."
+            return f"The {self.name} could not be loaded. Restart with bash run.sh."
         if self._ready.exists():
-            return "The voice is loading."
+            return f"The {self.name} is loading."
         try:
             done = self._status.read_text(encoding="utf-8").strip() if self._status else ""
         except OSError:
             done = ""
         if done == "stopped":
-            return "The voice could not be installed. The chat still works. Run bash run.sh again later."
-        return f"The voice is still installing{f' ({done})' if done else ''}. You can use the chat; it turns on by itself."
+            return f"The {self.name} could not be installed. The chat still works. Run bash run.sh again later."
+        return f"The {self.name} is still installing{f' ({done})' if done else ''}. You can use the chat; it turns on by itself."
+
+    def _now(self) -> Any:
+        if not self._model:
+            raise HTTPException(503, self.waiting)
+        return self._model
+
+
+class LateVoice(Late):
+    name = "voice"
 
     def speak(self, text: str) -> bytes:
-        if not self._voice:
-            raise HTTPException(503, self.waiting)
-        return self._voice.speak(text)
+        return self._now().speak(text)
+
+
+class LateSpeech(Late):
+    name = "microphone"
+
+    def transcribe(self, wav: bytes) -> Transcript:
+        return self._now().transcribe(wav)
+
+
+def _late(kind: type[Late], name: str, load: Callable[[], Any]) -> Any:
+    """What run.sh is still installing, or what is already here."""
+    if not (ready := os.getenv(f"ASSISTANT_{name}_READY")):
+        return load()
+    status = os.getenv(f"ASSISTANT_{name}_STATUS")
+    return kind(Path(ready), Path(status) if status else None, load)
 
 
 def _talker_from_env():
@@ -177,7 +205,9 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
 
     @app.get("/api/demo")
     def demo() -> dict[str, Any]:
-        return {"customers": bank.customers(), "speech": speech is not None, "voice": voice is not None and not (late := getattr(voice, "waiting", "")), "voice_note": late if voice else "",
+        notes = {part: getattr(part, "waiting", "") for part in (speech, voice) if part is not None}  # what is still installing
+        return {"customers": bank.customers(), "speech": notes.get(speech) == "", "voice": notes.get(voice) == "",
+                "late_note": " ".join(n for n in notes.values() if n),
                 "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start], "grader_a": grader_a or {}}
 
     # DEMO ONLY: picking a customer stands in for the bank app's login. In the real app the
@@ -237,12 +267,9 @@ def _default_app() -> FastAPI:
     data = ROOT / "data"
     bank = DemoBank(data / "demo_bank.json")
     audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
-    speech = _speech_from_env()
-    if ready := os.getenv("ASSISTANT_VOICE_READY"):
-        status = os.getenv("ASSISTANT_VOICE_STATUS")
-        voice = LateVoice(Path(ready), Path(status) if status else None, partial(_voice_from_env, speech))
-    else:
-        voice = _voice_from_env(speech)  # before the chat model: it needs twice its memory for a moment while it loads
+    speech = _late(LateSpeech, "SPEECH", _speech_from_env)
+    # Before the chat model: the voice needs twice its memory for a moment while it loads.
+    voice = _late(LateVoice, "VOICE", partial(_voice_from_env, speech))
     talker = _talker_from_env()
     documents = os.getenv("ASSISTANT_DOCUMENTS")
     adviser = grader = switches = None

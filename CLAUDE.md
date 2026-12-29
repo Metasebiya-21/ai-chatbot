@@ -30,7 +30,7 @@ uv run --no-sync pytest                                           # about 2 seco
 uv run --no-sync pytest tests/test_assistant.py -k balance        # a few tests
 ```
 
-`bash run.sh` runs it with Gemma and the Chatterbox voice (always on) on the CPU (Mac or Linux; [MAC.md](amharic-assistant/MAC.md)). It needs the private pack, which
+`bash run.sh` runs it with Gemma, the Addis Scribe microphone and the Chatterbox voice (both always on) on the CPU (Mac or Linux; [MAC.md](amharic-assistant/MAC.md)). It needs the private pack, which
 it unpacks into `amharic-assistant/private/`. Git ignores that folder; never commit it. Gemma version 6 is the only language
 model in this repository; llama.cpp is just the program that runs it.
 
@@ -59,7 +59,9 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 
 | Variable | Effect |
 |---|---|
-| `ASSISTANT_HOHE_DIR` | Hohe speech-to-text model folder |
+| `ASSISTANT_SCRIBE_DIR` | Addis Scribe speech-to-text files (what `run.sh` uses). Needs the `listen` extra |
+| `ASSISTANT_HOHE_DIR` | Hohe speech-to-text model folder. Wins over Addis Scribe if both are set |
+| `ASSISTANT_SPEECH_READY`, `ASSISTANT_VOICE_READY` (and `..._STATUS`) | Set by `run.sh` while `scripts/get_voice.py` still installs them: each turns on when its file appears |
 | `ASSISTANT_VOICE_DIR`, `ASSISTANT_VOICE_BASE_DIR` | Chatterbox Amharic adapter and its base model; both are needed |
 | `ASSISTANT_VOICE_SAMPLE` | WAV of the speaker to imitate, recorded with their consent. Default: the sample shipped with the model |
 | `ASSISTANT_GEMMA_DIR` | Folder holding the chat model's `brain` package. Needs `llama-server` on PATH. The model is private: never commit it, its instructions or its test questions |
@@ -126,6 +128,8 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 
 ### How speech works
 
+- **Addis Scribe** (`adapters/scribe.py`): the open model, 4-bit, on this machine with sherpa-onnx. Never call Addis AI's online
+  service instead: sound must not leave the computer. It has no `letter_times` and no confidence score.
 - **Hohe** (`adapters/hohe.py`): a CTC model plus a 5-gram language model. `letter_times` also says when each letter is
   heard, which the voice needs. It writes numbers as words and gives no confidence score.
 - **What to say** (`spoken.py`): every number becomes Amharic words, and balances are read from the account figures, not
@@ -147,7 +151,7 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 | `flows.py` | The transfer and bill graph: steps, next question, what a changed detail clears |
 | `replies.py` | Every fixed Amharic sentence. New ones go here, not in the logic |
 | `amharic.py` | Folds letters that sound the same, stems words, masks numbers for the log |
-| `adapters/` | Hohe, Chatterbox, the made-up bank, the audit log |
+| `adapters/` | Addis Scribe, Hohe, Chatterbox, the made-up bank, the audit log |
 | `web/index.html` | The whole screen |
 
 Outside `src/`: `demo/engine.js` is a JavaScript copy of the rules, so the demo page works with no server. Its replies

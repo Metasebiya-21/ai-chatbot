@@ -1,7 +1,8 @@
 """Download what the chat model needs into the private folder. Called by run.sh; standard library and curl only.
 
     python scripts/get_gemma.py private          Gemma and the program that runs it
-    python scripts/get_gemma.py private voice    the Chatterbox voice
+
+get_voice.py uses the lists below for Addis Scribe and the Chatterbox voice.
 
 The private folder holds model.json: the pieces of the model file, in order. A few come from model-start.bin beside it
 and the rest are byte ranges of the public Gemma file, so 2.3 GB is downloaded instead of 5. An interrupted download
@@ -25,6 +26,16 @@ LLAMA = {  # official llama.cpp builds: name -> SHA-256
     "macos-x64": "3c8fd1a9910907f13bb47481499222bad2ad47d23772347cb1c16663ace83a0f",
     "ubuntu-x64": "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b",
 }
+
+SCRIBE = ("https://huggingface.co/addisai/addis-scribe-streaming/resolve/1acb8b93c58155709c5831523432a1cb2a0e0ac6/"
+          "xbec3714bf3b2/asr/onnx/1120ms/int4b128/")
+SPEECH_FILES = [  # folder, address, path, size, SHA-256
+    ("scribe", SCRIBE, "tokens.txt", 25807, "2b673612995f890122f5e2ca237a91d87ff4038db643a1fcbe971d81b44c16c7"),
+    ("scribe", SCRIBE, "joiner.onnx", 2395318, "ed19f12dcac0bee2e7e454e3ee495a5b931d291dd89a0d5ca37a52913a8d670a"),
+    ("scribe", SCRIBE, "decoder.onnx", 7913112, "92bbe2fc616b562914b8f03d90b0cfeb76b937cfd967af9feb442584d848bb53"),
+    ("scribe", SCRIBE, "encoder.onnx", 1799292, "f6a06c335c266247c543370061568aa4ca0481f344f6b179ffb85622e19af8f1"),
+    ("scribe", SCRIBE, "encoder.onnx.data", 403701504, "fb1f92f670c0e656d987b6376eefc47d645c64321000f950284ab14a8f1cd032"),
+]
 
 VOICE = "https://huggingface.co/gabar-tech/chatterbox-amharic/resolve/ddaf3dfe40a094d725f28a45132713a68c23849f/"
 VOICE_BASE = "https://huggingface.co/ResembleAI/chatterbox/resolve/5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18/"
@@ -117,17 +128,15 @@ def get_model(folder: Path) -> None:
     part.rename(model)
 
 
-def get_voice(folder: Path, quiet: bool = False) -> None:
-    missing = [f for f in VOICE_FILES if not (folder / f[0] / f[2]).exists()]
-    if missing and not quiet:
-        print(f"Downloading the voice: {sum(f[3] for f in missing) / 1e9:.1f} GB, once only", flush=True)
+def get_files(folder: Path, files: list[tuple]) -> None:
+    missing = [f for f in files if not (folder / f[0] / f[2]).exists()]
     for name, address, path, size, digest in missing:
         ready = folder / name / path
         part = ready.with_name(ready.name + ".part")
         part.parent.mkdir(parents=True, exist_ok=True)
         have = part.stat().st_size if part.exists() else 0
         if have < size:
-            curl(address + path, part, have, size - 1, quiet)
+            curl(address + path, part, have, size - 1, quiet=True)
         if sha256(part) != digest:
             part.unlink()
             sys.exit(f"The download of {path} is damaged. Please run the same command again.")
@@ -135,8 +144,5 @@ def get_voice(folder: Path, quiet: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[2:] == ["voice"]:
-        get_voice(Path(sys.argv[1]))
-    else:
-        get_llama(Path(sys.argv[1]))
-        get_model(Path(sys.argv[1]))
+    get_llama(Path(sys.argv[1]))
+    get_model(Path(sys.argv[1]))

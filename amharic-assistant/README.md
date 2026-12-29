@@ -19,7 +19,11 @@ uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000   # then open ht
 uv run --no-sync pytest
 ```
 
-Speech needs the Hohe model (about 3 GB, CC BY 4.0) and its own extra:
+`run.sh` sets up the microphone by itself with [Addis Scribe](https://huggingface.co/addisai/addis-scribe-streaming)
+(0.4 GB, OpenMDW-1.1), on this computer. By hand: `uv pip install -e ".[listen]"`, download the files listed in
+`scripts/get_gemma.py` (`SPEECH_FILES`), and set `ASSISTANT_SCRIBE_DIR` to their folder.
+
+The other choice is Hohe (about 3 GB, CC BY 4.0), with its own extra:
 
 ```bash
 uv pip install -e ".[speech]"
@@ -74,7 +78,7 @@ speech -> text -> guard -> router -> balance path  -> bank API  -> fixed Amharic
 | Balance path | `balances.py`, `adapters/demo_bank.py` | Finds the account meant; figures come only from the bank API |
 | Question path | `search.py` | Finds one document and quotes it, or offers the closest ones to tap |
 | Sentences | `replies.py` | Every fixed Amharic sentence, in one file for review |
-| Speech | `adapters/hohe.py` | Speech to text on your own machine; audio is not stored |
+| Speech | `adapters/scribe.py`, `adapters/hohe.py` | Speech to text on your own machine; audio is not stored |
 | Listening | `web/index.html` | Records after one tap, stops by itself 1.5 seconds after the customer stops talking |
 | Reading aloud | `spoken.py`, `adapters/chatterbox.py`, `/api/speak` | Turns amounts into Amharic words, then says them with the voice model. The button stays hidden when no voice is loaded |
 | Audit | `adapters/audit.py` | One line per message: masked text, decision, timings, no balances |

@@ -1,19 +1,22 @@
 # Run the demo with Gemma on a Mac
 
-It runs on the processor only, with no graphics card, and nothing you type leaves the Mac. For internal testing.
+It runs on the processor only, with no graphics card, and nothing you type or say leaves the Mac. For internal testing.
 
 ## What the Mac needs
 
 | | |
 |---|---|
 | macOS | 13.3 or newer. The voice needs an Apple chip (M1 or newer); an Intel Mac runs everything but the voice |
-| Memory | Gemma and the voice together need about 9 GB. With 8 GB the Mac has to swap to disk, so it starts but is slow: close every other app first. 16 GB is comfortable |
+| Memory | Gemma, the microphone and the voice together need about 9.5 GB. With 8 GB the Mac has to swap to disk, so it starts but is slow: close every other app first. 16 GB is comfortable |
 | Free disk | 9 GB |
-| Internet | about 6 GB to download, the first time only |
+| Internet | about 6.5 GB to download, the first time only |
 
-The Chatterbox voice is always on. The first time, the chat opens before the voice has finished installing: the screen
-shows how far it is, and the voice turns on by itself. If the connection drops, it tries again and carries on. Tap **አዳምጥ** under a reply to hear it, or tick **መልሶችን በድምፅ አንብብ** to hear every reply.
-The microphone stays off.
+The microphone and the Chatterbox voice are always on. The first time, the chat opens before they have finished
+installing: the screen shows how far each one is, and they turn on by themselves, the microphone first. If the connection drops, it tries again and carries on. Tap **አዳምጥ** under a reply to hear it, or tick **መልሶችን በድምፅ አንብብ** to hear every reply.
+
+To speak, tap the microphone button and talk. It stops by itself 1.5 seconds after you stop talking, shows what it heard
+and answers. The browser asks once if it may use the microphone: allow it. The speech recognition is Addis Scribe,
+running on the Mac. It can mishear a name or an amount, so check them on the card.
 
 ## First time
 
@@ -50,7 +53,7 @@ To stop it, press Control and C in the Terminal window. To get the newest code, 
 - The voice is slow without a graphics card: on our test computer a reply of two or three sentences took about 70 seconds to
   prepare, and longer on a Mac that is short of memory. The button says በመዘጋጀት ላይ… while it works. A reply you have
   heard plays again at once.
-- The voice does not hold doubled consonants here, because that needs the speech recognition model, which is off.
+- The voice does not hold doubled consonants here, because that needs a different speech recognition model (Hohe), which is too large here.
 - Balances answer at once. They do not use Gemma.
 - The two **Testers: grader A** switches above the text box turn that check on and off. See [CLAUDE.md](../CLAUDE.md).
 
@@ -58,6 +61,7 @@ To stop it, press Control and C in the Terminal window. To get the newest code, 
 
 | You see | Do this |
 |---|---|
+| The microphone is blocked | Allow it in the browser: the icon beside the address. On a Mac also System Settings, Privacy & Security, Microphone |
 | `Stopped: the private files are missing` | You have an older copy. Run `git pull`, then `bash run.sh` |
 | `git: command not found`, or a window about developer tools | Accept the installation, then paste the commands again |
 | `Memory is short` | It still starts. Close other apps and browser tabs, then start it again |

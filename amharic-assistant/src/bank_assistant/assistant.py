@@ -42,6 +42,9 @@ TOLD = re.compile(r"የሚል ሰው|የሚሉ ሰዎች|ላክ አለኝ|ላኪ
 DONT = re.compile(r"(?:^|\s)(?:አትላክ|አትላኪ|አትላኩ|እንዳትልክ|እንዳትልኪ|እንዳትልኩ|አትክፈል|አትክፈይ|አትክፈሉ|እንዳትከፍል|እንዳትከፍዪ|እንዳትከፍሉ|አታስተላልፍ|እንዳታስተላልፍ)")
 DONE = re.compile(r"(?:^|\s)(?:ላክሁ|ላክኩ|ልኬ\S*|ከፈልኩ\S*|ከፍዬ\S*|ከፍያለሁ|አስተላልፌ\S*|አስተላለፍኩ\S*)(?=\W|$)")
 STOP = re.compile(r"(?:^|\s)(?:ተወው|ተወዉ|ይቅር|ይቅርብኝ|ሰርዝ|ሰርዘው|ሰርዢው|ሰርዝልኝ|አልልክም)(?:\W|$)")
+# Only "transfer" or "I want to send money", with no detail in it: nothing for the model to read, so the first question is instant.
+BARE_TRANSFER = re.compile(r"(?:(?:እባክህ|እባክሽ|እባክዎ|እባክዎን)\s+)?(?:(?:ገንዘብ|ገንዘቤን|ብር)\s+)?(?:አስተላልፍ|አስተላልፊ|ላክ|ላኪ)(?:ልኝ)?"
+                           r"|(?:ገንዘብ|ገንዘቤን|ብር)\s+(?:ማስተላለፍ|መላክ)\s+(?:እፈልጋለሁ|ፈልጌ ነበር)|(?:ገንዘብ|ገንዘቤን|ብር)\s+ለ(?:ማስተላለፍ|መላክ)\s+(?:እርዳኝ|እርጂኝ|እርዱኝ)")
 YES = re.compile(r"(?:አዎ|እሺ|አረጋግጥ|አረጋግጣለሁ|ላክ|ላከው|ላኪው|ይላክ|ክፈል|ትክክል ነው)(?:[\s፣]+(?:አዎ|እሺ|ላክ|ላከው|ላኪው|ክፈል|ትክክል ነው))?")
 CHANGE = re.compile(r"(?:^|\s)አይ(?:\W|$)|ሳይሆን|ተሳስ|ማለቴ|አይደለም|ይሁን|ቀይር")
 WAITS = re.compile(r"[?？]|ወይስ|ይንገሩኝ|ያስገቡ")
@@ -346,7 +349,8 @@ class Assistant:
     # ---------- transfers and bills: the graph in flows.py ----------
 
     def _start_task(self, session: Session, text: str, trace: Trace) -> Reply | None:
-        reading = self._read(text, None, trace)
+        bare = BARE_TRANSFER.fullmatch(text.strip(" ።.!"))
+        reading = flows.Reading("transfer", whole=True) if bare else self._read(text, None, trace)
         if reading is None or reading.kind is None:
             return None
         session.task = flows.Task(reading.kind, said=[text])

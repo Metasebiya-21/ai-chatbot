@@ -12,6 +12,7 @@ dependencies = ["fastapi>=0.110", "uvicorn>=0.29"]
 [project.optional-dependencies]
 # Tested together with torch 2.6 and transformers 5.2, which the voice model fixes.
 speech = ["torch>=2.6,<2.9", "transformers>=4.50,<5.3", "numpy<2", "soundfile", "pyctcdecode", "kenlm", "setuptools<80", "huggingface_hub"]
+listen = ["sherpa-onnx==2.0.4", "numpy==1.26.4"]  # Addis Scribe; the numpy that the voice needs too
 voice = ["chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox@5de7a54aa4e5e2baadb0182dde554908b48b85c2", "peft", "soundfile", "setuptools<80", "huggingface_hub"]
 train = ["scikit-learn"]
 dev = ["pytest", "httpx"]

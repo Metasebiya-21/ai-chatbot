@@ -31,3 +31,11 @@ def test_a_name_is_never_cut_short():
     assert _whole("ማዝ", "ላልማዝ 200 ብር ላክ") == "ላልማዝ"
     assert _whole("አበበ", "ለአበበ 150 ብር ላክ") == "አበበ" and _whole("እህቴ", "ለእህቴ ላክ") == "እህቴ"
     assert _whole("አበበ ከበደ", "ለአበበ ከበደ ላክ") == "አበበ ከበደ"
+
+
+def test_a_bare_transfer_request_does_not_wait_for_the_model():
+    from bank_assistant.assistant import BARE_TRANSFER
+    for bare in ("ትራንስፈር አድርግ", "ትራንስፈር አድርግልኝ", "ገንዘቤን ማስተላለፍ እፈልጋለሁ", "ብር መላክ እፈልጋለሁ", "እባክዎ ገንዘብ ላክልኝ"):
+        assert BARE_TRANSFER.fullmatch(usual_words(bare))
+    for more in ("ለአበበ ላክ", "ብር ላክሁ", "ብር አትላክ", "ብር ማስተላለፍ እችላለሁ", "ብር መላክ አልፈልግም", "200 ብር ላክ"):
+        assert not BARE_TRANSFER.fullmatch(usual_words(more))

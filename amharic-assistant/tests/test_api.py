@@ -102,14 +102,14 @@ def test_the_chat_starts_while_the_voice_is_still_installing(tmp_path, monkeypat
     late = LateVoice(ready, status, Voice)
     c = client(voice=late)
     info = c.get("/api/demo").json()
-    assert info["voice"] is False and "42%" in info["voice_note"]
+    assert info["voice"] is False and "42%" in info["late_note"]
     ready.touch()
     for _ in range(200):
         if not late.waiting:
             break
         real(0.01)
     info = c.get("/api/demo").json()
-    assert info["voice"] is True and info["voice_note"] == ""
+    assert info["voice"] is True and info["late_note"] == ""
 
 
 def test_every_element_the_screen_uses_is_on_it():

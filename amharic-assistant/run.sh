@@ -1,7 +1,8 @@
 #!/bin/bash
-# Run the assistant with Gemma and the Chatterbox voice on this computer, on the CPU only. Nothing a customer writes leaves it.
+# Run the assistant on this computer, on the CPU only: Gemma, the Addis Scribe microphone and the Chatterbox voice.
+# Nothing a customer writes or says leaves it.
 #
-#   bash run.sh                 the first time it finds gemma-pack.zip in Downloads, then downloads about 6 GB
+#   bash run.sh                 the first time it finds gemma-pack.zip in Downloads, then downloads about 6.5 GB
 #   bash run.sh path/to/zip     when the pack is somewhere else, or to put in a newer one
 #
 # Everything it adds goes into private/ and .venv/ in this folder. Git ignores both.
@@ -62,11 +63,12 @@ fi
 disk=$(df -Pk . | awk 'NR == 2 {printf "%d", $4 / 1024}')
 echo "Memory: $((memory / 1024)) GB, about $((free / 1024)) GB free. Disk: $((disk / 1024)) GB free."
 [ "$memory" -ge 7500 ] || stop "Gemma needs a computer with at least 8 GB of memory."
-if [ "$free" -lt 9500 ]; then echo "Memory is short: Gemma and the voice together use about 9.5 GB. It still starts, but close other apps and browser tabs, or it will be slow."; fi
+if [ "$free" -lt 10000 ]; then echo "Memory is short: Gemma, the microphone and the voice together use about 10 GB. It still starts, but close other apps and browser tabs, or it will be slow."; fi
 needed=1000
 [ -f "$P/app/brain/gemma-amharic.gguf" ] || needed=$((needed + 3000))
 [ -f "$P/voice-base/t3_mtl23ls_v3.safetensors" ] || needed=$((needed + 5000))
-for part in "$P/gemma.part" "$P"/voice/*/*.part "$P"/voice-base/*; do  # what has already arrived needs no more space
+[ -f "$P/scribe/encoder.onnx.data" ] || needed=$((needed + 500))
+for part in "$P/gemma.part" "$P"/scribe/*.part "$P"/voice/*/*.part "$P"/voice-base/*; do  # what has already arrived needs no more space
   if [ -f "$part" ]; then needed=$((needed - $(wc -c < "$part") / 1048576)); fi
 done
 [ "$needed" -ge 1000 ] || needed=1000
@@ -82,7 +84,14 @@ fi
 [ -x .venv/bin/uvicorn ] || uv pip install -q -e .
 .venv/bin/python scripts/get_gemma.py "$P"
 
-# The voice. It is always on. The one computer it cannot run on is an Intel Mac: PyTorch, which it needs, stopped there.
+# The microphone and the voice are always on. What is not here yet is installed while the chat already runs.
+late=""
+export ASSISTANT_SCRIBE_DIR="$P/scribe"
+if [ ! -f "$P/speech-ready" ] || ! .venv/bin/python -c 'import importlib.util as u, sys; sys.exit(not u.find_spec("sherpa_onnx"))'; then
+  rm -f "$P/speech-ready" "$P/speech-packages"
+  late="speech"; export ASSISTANT_SPEECH_READY="$P/speech-ready" ASSISTANT_SPEECH_STATUS="$P/speech-status"
+fi
+# The one computer the voice cannot run on is an Intel Mac: PyTorch, which it needs, stopped there.
 if [ "$(uname -s)" = Darwin ] && [ "$(.venv/bin/python -c 'import platform; print(platform.machine())')" != arm64 ]; then
   echo "This Mac has an Intel processor, or Terminal runs in Intel mode. The voice needs an Apple chip, so replies are not read aloud here."
 else
@@ -90,6 +99,7 @@ else
   # The last file to arrive is here and the programs are too: installed by an earlier version of this script.
   if [ -f "$P/voice-base/t3_mtl23ls_v3.safetensors" ] && .venv/bin/python -c 'import importlib.util as u, sys; sys.exit(not all(u.find_spec(m) for m in ("chatterbox", "torch", "perth", "peft", "soundfile")))'; then touch "$P/voice-ready"; fi
   if [ ! -f "$P/voice-ready" ]; then
+    late="$late voice"
     export ASSISTANT_VOICE_READY="$P/voice-ready" ASSISTANT_VOICE_STATUS="$P/voice-status"
   fi
   export HF_HUB_OFFLINE=1  # everything is here already, so the voice asks no outside service for anything
@@ -121,9 +131,9 @@ echo "Starting Gemma$both. This can take a few minutes the first time."
     sleep 1
   done
 ) &
-if [ -n "${ASSISTANT_VOICE_READY:-}" ]; then
-  # The chat does not wait for the voice. $$ becomes the assistant on the next line, and the download stops when it stops.
-  echo "The voice is still installing (about 3.5 GB, once only). You can use the chat meanwhile; the voice turns on by itself."
-  .venv/bin/python scripts/get_voice.py "$P" $$ &
+if [ -n "$late" ]; then
+  # The chat does not wait for them. $$ becomes the assistant on the next line, and the download stops when it stops.
+  echo "Still installing, once only:$(case "$late" in *speech*) echo " the microphone (0.4 GB)" ;; esac)$(case "$late" in *voice*) echo " the voice (3.5 GB)" ;; esac). You can use the chat meanwhile; they turn on by themselves."
+  .venv/bin/python scripts/get_voice.py "$P" $$ $late &
 fi
 exec .venv/bin/uvicorn bank_assistant.api.app:app --port "$port" --log-level warning
