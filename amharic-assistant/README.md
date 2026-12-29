@@ -75,7 +75,7 @@ speech -> text -> guard -> router -> balance path  -> bank API  -> fixed Amharic
 | Part | File | What it does |
 |---|---|---|
 | Guard | `assistant.py`, `balances.py` | Stops PINs typed into the chat and over-long messages |
-| Router | `router.py` | Small classifier, under a millisecond on a CPU. Below 0.6 confidence it does not act |
+| Router | `router.py` | Small classifier, under a millisecond on a CPU. It also learned from cut-off and misheard copies of its requests, and from amounts in words. Below 0.6 confidence it does not act: the chat model may name the service, but never a name or an amount |
 | Balance path | `balances.py`, `adapters/demo_bank.py` | Finds the account meant; figures come only from the bank API |
 | Question path | `search.py` | Finds one document and quotes it, or offers the closest ones to tap |
 | Sentences | `replies.py` | Every fixed Amharic sentence, in one file for review |

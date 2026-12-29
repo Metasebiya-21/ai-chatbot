@@ -10,7 +10,7 @@ from collections.abc import Set
 from typing import Any, Protocol
 
 from bank_assistant.flows import Reading, Task
-from bank_assistant.models import Account, Document, Hit, Routing, Talked, Transcript
+from bank_assistant.models import Account, Document, Hit, Route, Routing, Talked, Transcript
 
 
 class BankUnavailable(Exception):
@@ -75,6 +75,10 @@ class Reader(Protocol):
 
     def read(self, text: str, task: Task | None) -> Reading | None:
         """None when the message is not for the graph, such as a possible fraud or a service the graph does not have."""
+        ...
+
+    def guess(self, text: str) -> tuple[Route | None, float]:
+        """What a message that the router could not place asks for, allowing for cut-off and misheard words, and how sure."""
         ...
 
 
