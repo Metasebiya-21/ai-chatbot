@@ -23,10 +23,10 @@ Reading aloud and the microphone stay off. The voice models need more memory and
 cd ~
 git clone -b claude/project-thread-8lfz7b https://github.com/Metasebiya-21/ai-chatbot.git bank-demo
 cd bank-demo/amharic-assistant
-bash run.sh ~/Downloads/gemma-pack.zip
+bash run.sh
 ```
 
-If Safari has already unpacked the zip, end the last line with `~/Downloads/gemma-pack` instead.
+It finds the pack in Downloads by itself, zipped or unpacked. If you keep it elsewhere, add its path after `run.sh`.
 
 The command checks the Mac, downloads what is missing and opens the demo in your browser. If the download stops, run
 `bash run.sh` again: it carries on where it stopped.
@@ -52,6 +52,7 @@ To stop it, press Control and C in the Terminal window. To get the newest code, 
 
 | You see | Do this |
 |---|---|
+| `Stopped: the private files are missing` | You have an older copy. Run `git pull`, then `bash run.sh` |
 | `git: command not found`, or a window about developer tools | Accept the installation, then paste the commands again |
 | `Memory is short` | It still starts. Close other apps and browser tabs, then start it again |
 | `Gemma is already running` | Close the other Terminal window that runs it. If there is none, run `pkill llama-server` |
