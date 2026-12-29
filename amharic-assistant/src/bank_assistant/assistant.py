@@ -15,8 +15,8 @@ import time
 from bank_assistant import balances, replies
 from bank_assistant.amharic import fold, mask, tokens
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
-from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, Retriever, Router, Talker,
-                                  TalkerUnavailable)
+from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, DocumentGrader, Retriever,
+                                  Router, Talker, TalkerUnavailable)
 
 MAX_CHARS = 500
 # Chosen on data/questions_eval.json "dev" and INJONGO "dev", not on the test splits.
@@ -24,24 +24,31 @@ ROUTE_CONFIDENCE = 0.6  # below this the assistant asks instead of acting
 ANSWER_SCORE = 0.25     # best document must cover this much of the question
 CHOICE_SCORE = 0.1      # below this the documents are not even worth offering
 ANSWER_MARGIN = 0.85    # and the runner-up must score below this share of it
+FITS = 0.65             # grader A: how likely the chosen document answers the question
+UNRELATED = 0.05        # below this the documents have nothing to do with it, whatever words they share
 MISSES_BEFORE_HANDOFF = 2
 
 
 class Assistant:
     def __init__(self, router: Router, retriever: Retriever, writer: AnswerWriter,
                  bank: BankAccounts, audit: AuditLog, talker: Talker | None = None,
-                 adviser: Adviser | None = None) -> None:
+                 adviser: Adviser | None = None, grader: DocumentGrader | None = None) -> None:
         self._router, self._retriever, self._writer = router, retriever, writer
         self._bank, self._audit, self._talker, self._adviser = bank, audit, talker, adviser
+        self._grader = grader
+        self.start = replies.START  # requests to tap; a document set can bring its own
         # Fixed help for a lost card, so a customer in a hurry is not just told "not yet".
         self.lost_card: Document | None = None
 
     def handle(self, session: Session, text: str) -> Reply:
         start, trace = time.perf_counter(), Trace()
         text = text.strip()
-        reply = self._reply(session, text, trace)
-        if self._talker:
-            reply = self._with_talker(session, text, reply, trace)
+        if self._talker and self._talker.urgent(text):
+            reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
+        else:
+            reply = self._reply(session, text, trace)
+            if self._talker:
+                reply = self._with_talker(session, text, reply, trace)
         if reply.kind is ReplyKind.UNSURE:
             session.misses += 1
             if session.misses >= MISSES_BEFORE_HANDOFF:
@@ -66,11 +73,20 @@ class Assistant:
         Balances, quoted documents, refusals and the handoff to staff always stay as the rules wrote them.
         """
         talking, session.talking = session.talking, False
-        if not self._gives_way(session, ruled, talking, text):
-            return ruled
-        if self._adviser and not talking and ruled.kind is ReplyKind.UNSURE and (advice := self._advice(text, trace)):
+        gives_way = self._gives_way(session, ruled, talking, text)
+        if (self._adviser and not talking and ruled.kind is ReplyKind.UNSURE and session.last_route is not Route.QUESTION
+                and not self._talker.works_out(text) and not self._fitting(trace) and (advice := self._advice(text, trace))
+                and (gives_way or advice.kind is ReplyKind.CHAT)):  # titles to tap are better than "no advice"
             session.offered = ()
             return advice
+        return self._talk(session, text, ruled, trace) if gives_way else ruled
+
+    @staticmethod
+    def _fitting(trace: Trace) -> bool:
+        """Grader A found a bank document that fits, so its title is offered rather than general advice."""
+        return any(s["step"] == "grader A" and s["fits"] >= FITS for s in trace.steps)
+
+    def _talk(self, session: Session, text: str, ruled: Reply, trace: Trace) -> Reply:
         with trace.step("chat model") as d:
             try:
                 accounts = self._bank.accounts(session.customer_id)
@@ -86,7 +102,7 @@ class Assistant:
                 d["check"] = said.why.split(":")[0]  # what follows can repeat the customer's words
         session.talking, session.offered = True, ()
         if said.card and "ካርድ" in said.card.service:  # the model says the card is being blocked, which is not true
-            return self._later(Route.CARD)
+            return self._later(text, Route.CARD, trace)
         if said.card:
             return Reply(ReplyKind.PREPARED, f"{said.text} {replies.NOTHING_SENT}", card=said.card, options=(replies.CANCEL,))
         return Reply(ReplyKind.CHAT, said.text)
@@ -128,7 +144,7 @@ class Assistant:
         with trace.step("guard") as d:
             if not tokens(text):
                 d["found"] = "empty"
-                return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=replies.START)
+                return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=self.start)
             if len(text) > MAX_CHARS:
                 d["found"] = "too long"
                 return Reply(ReplyKind.REFUSED, replies.TOO_LONG)
@@ -153,22 +169,22 @@ class Assistant:
         if sure and route is Route.BALANCE:
             return self._balance(session, text, trace)
         if sure and route in replies.LATER:
-            return self._later(route)
+            return self._later(text, route, trace)
         if sure and route is Route.HUMAN:
             return Reply(ReplyKind.HANDOFF, replies.HANDOFF)
         if sure and route is Route.GREETING:
-            return Reply(ReplyKind.GREETING, replies.GREETING, options=replies.START)
+            return Reply(ReplyKind.GREETING, replies.GREETING, options=self.start)
 
         # Questions, and anything unclear: a document may still answer it, and reading one is harmless.
         found = self._question(session, text, trace)
         if found.kind is ReplyKind.ANSWER:
             session.last_route = Route.QUESTION
             return found
-        if sure and route is Route.OTHER:
-            return Reply(ReplyKind.UNSURE, replies.OFF_TOPIC, options=replies.START)
+        if sure and route is Route.OTHER and not (self._grader and found.text == replies.NOT_SURE):
+            return Reply(ReplyKind.UNSURE, replies.OFF_TOPIC, options=self.start)
         if not sure and routing.route is Route.BALANCE:
             session.last_route = previous
-            return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=replies.START)
+            return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=self.start)
         return found
 
     @staticmethod
@@ -210,6 +226,14 @@ class Assistant:
         with trace.step("search") as d:
             hits = self._retriever.search(text, 3)
             d["found"] = [f"{h.document.doc_id} {h.score:.2f}" for h in hits]
+        if self._grader and not (session.talking and len(tokens(text)) <= 3):  # a short answer is for the model
+            found, near = self._second_look(text, hits, trace)
+            if found:
+                return self._answer(text, found, trace)
+            if near:
+                session.offered = near
+                return Reply(ReplyKind.UNSURE, replies.NOT_SURE, options=(*_choices(near), replies.SPECIALIST))
+            return Reply(ReplyKind.UNSURE, replies.NO_ANSWER, options=(replies.SPECIALIST,))
         if not hits or hits[0].score < CHOICE_SCORE:
             return Reply(ReplyKind.UNSURE, replies.NO_ANSWER, options=(replies.SPECIALIST,))
         with trace.step("grade") as d:
@@ -218,8 +242,33 @@ class Assistant:
                                       "answer" if clear else "two documents too close")
         if verdict != "answer":
             session.offered = tuple(h.document for h in hits)
-            return Reply(ReplyKind.UNSURE, replies.NOT_SURE, options=(*_choices(hits), replies.SPECIALIST))
+            return Reply(ReplyKind.UNSURE, replies.NOT_SURE, options=(*_choices(session.offered), replies.SPECIALIST))
         return self._answer(text, hits[0].document, trace)
+
+    def _second_look(self, text: str, hits: list[Hit], trace: Trace,
+                     prefer: Document | None = None) -> tuple[Document | None, tuple[Document, ...]]:
+        """The document to quote, or the ones worth offering.
+
+        Quoted only when the word search and the model agree on it and grader A says that it fits.
+        """
+        with trace.step("grader A") as d:
+            try:
+                picked = self._grader.find(text)[:2]
+                fit = self._grader.fits(text, picked[0]) if picked else 0.0
+            except (OSError, RuntimeError, KeyError, ValueError):
+                d["result"] = "failed"
+                picked, fit = [], 0.0
+            d.update(picked=[p.doc_id for p in picked], fits=round(fit, 2))
+            if prefer in picked:  # how to block a card comes before how to replace it
+                d["verdict"] = "answer"
+                return prefer, ()
+            by_words = [h.document for h in hits if h.score >= CHOICE_SCORE]
+            if fit >= FITS and picked[0] in [h.document for h in hits]:
+                d["verdict"] = "answer"
+                return picked[0], ()
+            near = tuple(dict.fromkeys((*(picked if fit >= FITS else ()), *by_words)))[:3] if fit >= UNRELATED else ()
+            d["verdict"] = "offer" if near else "nothing fits"
+            return None, near
 
     def _answer(self, text: str, document: Document, trace: Trace) -> Reply:
         with trace.step("write and check") as d:
@@ -230,14 +279,20 @@ class Assistant:
             answer = document.text  # fall back to the bank's own words
         return Reply(ReplyKind.ANSWER, answer, source=document)
 
-    def _later(self, route: Route) -> Reply:
-        if route is Route.CARD and self.lost_card:
-            return Reply(ReplyKind.LATER, f"{replies.LATER[route]} {self.lost_card.text}", source=self.lost_card)
+    def _later(self, text: str, route: Route, trace: Trace) -> Reply:
+        help_ = self.lost_card if route is Route.CARD else None
+        if self._grader and route in (Route.CARD, Route.SPENDING):
+            found, _ = self._second_look(text, self._retriever.search(text, 3), trace, prefer=help_)
+            help_ = found or help_
+        if help_ and route is Route.CARD:  # always starts by saying that the card is not blocked
+            return Reply(ReplyKind.LATER, f"{replies.LATER[route]} {help_.text}", source=help_)
+        if help_:
+            return Reply(ReplyKind.ANSWER, help_.text, source=help_)
         return Reply(ReplyKind.LATER, replies.LATER[route])
 
 
-def _choices(hits: list[Hit]) -> tuple[Option, ...]:
-    return tuple(Option(h.document.title, h.document.title) for h in hits)
+def _choices(documents: tuple[Document, ...]) -> tuple[Option, ...]:
+    return tuple(Option(d.title, d.title) for d in documents)
 
 
 def numbers(text: str) -> set[str]:

@@ -180,7 +180,7 @@ function draw(r) {
 }
 
 // ---------- reading aloud: one reply at a time, only when asked or when the box is ticked ----------
-let voiceOn = false;
+let voiceOn = false, starters = null;
 const player = {
   audio: new Audio(), button: null, turn: 0,
   stop() { this.turn++; this.audio.pause(); if (this.button) { this.button.textContent = 'አዳምጥ'; this.button.setAttribute('aria-pressed', false); } this.button = null; },
@@ -216,16 +216,17 @@ async function login() {
   session = await engine.start($('customer').value);
   player.stop(); $('log').replaceChildren(); setBusy(false);
   draw({kind: 'greeting', text: 'ሰላም! ቀሪ ሂሳብዎን ላሳይዎት ወይም ስለ ባንኩ አገልግሎት ጥያቄዎን ልመልስ እችላለሁ።', accounts: [], trace: [],
-        options: [TRY[0][1][0], TRY[1][1][0], TRY[1][1][2]].map(t => ({label: t, say: t}))});
+        options: (starters || [TRY[0][1][0], TRY[1][1][0], TRY[1][1][2]]).map(t => ({label: t, say: t}))});
   $('log').querySelector('.why').remove();
 }
 $('form').onsubmit = e => { e.preventDefault(); send($('text').value); };
 $('customer').onchange = login;
 $('autoread').onchange = e => { if (!e.target.checked) player.stop(); };
-for (const [title, items] of TRY) {
+const showTry = groups => { $('try').replaceChildren(); for (const [title, items] of groups) {
   const box = el('div'); for (const t of items) { const b = el('button', '', t); b.type = 'button'; b.lang = 'am'; b.onclick = () => send(t); box.append(b); }
   $('try').append(el('h3', '', title), box);
-}
+} };
+showTry(TRY);
 
 // ---------- voice ----------
 const micOff = why => { $('mic').hidden = true; $('note').textContent = why; };
@@ -292,6 +293,7 @@ try {
   const info = await engine.open();
   for (const c of info.customers) { const o = el('option', '', `${c.name} · ${c.about}`); o.value = c.id; $('customer').append(o); }
   $('customer').disabled = false;
+  if (info.own_documents) { starters = info.start; showTry([['Try', info.start]]); }
   voiceOn = Boolean(info.voice); $('auto').hidden = !voiceOn;
   await login();
   if (!onServer) browserVoice(); else if (info.speech) modelVoice();

@@ -50,6 +50,10 @@ and the first one about 10:
 ASSISTANT_GEMMA_DIR=/path/to/gemma-v6/app uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000
 ```
 
+Two more variables work with it: `ASSISTANT_ADVICE_FILE`, a Python file with advice entries and the two graders, and
+`ASSISTANT_DOCUMENTS`, a JSON file to use instead of the made-up `data/documents.json`. With the graders, a question
+took about 5 seconds and advice 15 to 30 on 4 CPU cores. The first question after a start can wait about 25 more.
+
 ## How a message is handled
 
 ```

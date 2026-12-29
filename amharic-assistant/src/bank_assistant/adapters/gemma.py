@@ -8,17 +8,20 @@ It prepares a request, such as a transfer, as rows to show. It cannot send anyth
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import math
 import re
 import sys
+import tempfile
 import threading
 import urllib.request
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
-from bank_assistant.models import Account, Card, Talked
+from bank_assistant.models import Account, Card, Document, Talked
 from bank_assistant.ports import TalkerUnavailable
 
 CONVERSATIONS_KEPT = 200
@@ -41,7 +44,7 @@ class GemmaTalker:
             self._talks[session_id] = talk  # newest last
             while len(self._talks) > CONVERSATIONS_KEPT:
                 self._talks.pop(next(iter(self._talks)))
-            self._tell_balance(accounts)
+            self._tell_balance(talk, accounts)
             try:
                 said = talk.turn(text)
             except (OSError, RuntimeError, KeyError, ValueError) as e:
@@ -50,9 +53,17 @@ class GemmaTalker:
         card = said["card"] and Card(said["card"]["service"], tuple((k, v) for k, v in said["card"]["rows"]))
         return Talked(said["text"], card or None, said["why"])
 
-    def complete(self, messages: list[dict[str, str]], max_tokens: int = 200) -> str:
-        """The trained model without a conversation or a balance, to word approved advice."""
-        said = self._ask(messages, max_tokens, self._chat.STRENGTH)
+    def urgent(self, text: str) -> bool:
+        return bool(self._chat.fixed.DESPAIR.search(self._chat.money.same(text).lower()))
+
+    def works_out(self, text: str) -> bool:
+        spelled = self._chat.money.spell(text)
+        return bool(self._chat.sums.looks_like_one(spelled) or self._chat.money.numbers(spelled) and "ስንት" in text)
+
+    def complete(self, messages: list[dict[str, str]], max_tokens: int = 200,
+                 scale: float | None = None) -> str:
+        """The model without a conversation or a balance. scale is the add-on's strength; 0 is plain Gemma."""
+        said = self._ask(messages, max_tokens, self._chat.STRENGTH if scale is None else scale)
         return said["message"]["content"].strip()
 
     def judge(self, prompt: str) -> dict[str, float]:
@@ -73,10 +84,36 @@ class GemmaTalker:
         """Stop the model with the app, or it keeps its memory and its port."""
         self._server.terminate()
 
-    def _tell_balance(self, accounts: list[Account]) -> None:
+    def _tell_balance(self, talk, accounts: list[Account]) -> None:
         """Only the first active account's whole birr, from the bank. No other bank fact is given."""
         first = next((a for a in accounts if a.status == "active" and a.currency == "ETB"), None)
         birr = int(max(first.available, Decimal(0))) if first else 0
         data = f"balance {self._chat.money.words(birr)} ብር" if first else "none"
-        self._chat.BALANCE = birr
-        self._chat.SYSTEM = self._chat.system(self._chat.SERVICES, data)
+        system = self._chat.system(self._chat.SERVICES, data)
+        self._chat.BALANCE, self._chat.SYSTEM = birr, system  # version 6 as first shared reads these
+        talk.balance, talk.system, talk.last = birr, system, (0, "")  # the corrected copy reads these
+
+
+class GradedDocuments:
+    """The advice file's search and grader A, used on the bank's documents."""
+
+    def __init__(self, make: Callable[[Path], object], documents: list[Document]) -> None:
+        self._documents = {d.doc_id: d for d in documents if d.access == "public"}
+        entries = [{"id": d.doc_id, "title": d.title, "text": d.text, "asked_as": list(d.asked_as) or [d.title],
+                    "word_for_word": True} for d in self._documents.values()]
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "entries.json"
+            file.write_text(json.dumps({"entries": entries}, ensure_ascii=False), encoding="utf-8")
+            self._graders = make(file)
+        # Reading the list of titles takes about 25 seconds without a GPU, so do it before the first customer asks.
+        threading.Thread(target=self._warm_up, daemon=True).start()
+
+    def _warm_up(self) -> None:
+        with contextlib.suppress(Exception):  # the first question then pays for it instead
+            self.find("ሰላም")
+
+    def find(self, question: str) -> list[Document]:
+        return [self._documents[e["id"]] for e in self._graders.find(question)]
+
+    def fits(self, question: str, document: Document) -> float:
+        return self._graders.grade_a(question, {"title": document.title, "text": document.text})

@@ -51,6 +51,7 @@ class Document:
     text: str
     version: str
     access: str  # "public" or "internal"
+    asked_as: tuple[str, ...] = ()  # how customers may ask for it: searched, never shown
 
 
 @dataclass(frozen=True)

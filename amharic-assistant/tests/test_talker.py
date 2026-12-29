@@ -14,6 +14,7 @@ K = ReplyKind
 class StandIn:
     def __init__(self, *said):
         self.said, self.heard = list(said), []
+        self.urgent = self.works_out = lambda text: False
 
     def talk(self, session_id, text, accounts):
         self.heard.append((text, [str(a.available) for a in accounts]))
@@ -109,3 +110,46 @@ def test_advice_never_sees_a_transfer_or_a_bank_question():
     for text in ("ለአበበ 150 ብር ላክ", "ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?", "ቀሪ ሂሳቤ ስንት ነው?"):
         chat(text)
     assert not advice.asked
+
+
+class Grader:
+    """Stands in for the model's own search and grader A."""
+
+    def __init__(self, doc_id, fit):
+        self.doc_id, self.fit = doc_id, fit
+
+    def __call__(self, documents):
+        self.by_id = {d.doc_id: d for d in documents}
+        return self
+
+    def find(self, question):
+        return [self.by_id[self.doc_id]]
+
+    def fits(self, question, document):
+        return self.fit
+
+
+def test_document_is_quoted_only_when_both_searches_and_grader_a_agree():
+    ask = "ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?"
+    assert Chat(grader=Grader("atm-limit", 0.9))(ask).source.doc_id == "atm-limit"
+    for grader in (Grader("atm-limit", 0.2), Grader("home-loan", 0.9)):
+        reply = Chat(grader=grader)(ask)
+        assert reply.kind is K.UNSURE and reply.options
+
+
+def test_a_card_reply_always_starts_with_not_blocked():
+    reply = Chat(grader=Grader("lost-card", 0.9))("ካርዴ ጠፍቷል፣ ቶሎ አግደው")
+    assert reply.kind is K.LATER and reply.text.startswith(replies.LATER["card"])
+
+
+def test_words_of_despair_go_to_the_model_before_any_document():
+    model = StandIn(Talked("ብቻዎን አይደሉም።"))
+    model.urgent = lambda text: True
+    assert Chat(talker=model)("የብድር ወለድ ስንት ነው?").text == "ብቻዎን አይደሉም።"
+
+
+def test_a_sum_goes_to_the_model_and_not_to_the_advice():
+    model, advice = StandIn(Talked("ሶስት ሺህ ብር።")), Advice(FOUND)
+    model.works_out = lambda text: True
+    Chat(talker=model, adviser=advice)("ደሞዜ ቶሎ ያልቃል፣ እንዴት ልቆጥብ?")
+    assert model.heard and not advice.asked

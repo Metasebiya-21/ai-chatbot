@@ -52,7 +52,7 @@ class Bm25Retriever:
     def __init__(self, documents: list[Document], k1: float = 1.2, b: float = 0.75) -> None:
         self._docs = [d for d in documents if d.access == "public"]
         self._k1, self._b = k1, b
-        self._tf = [Counter(terms(f"{d.title} {d.title} {d.text}")) for d in self._docs]
+        self._tf = [Counter(terms(f"{d.title} {d.title} {d.text} {' '.join(d.asked_as)}")) for d in self._docs]
         self._len = [sum(tf.values()) for tf in self._tf]
         self._mean = sum(self._len) / max(1, len(self._len))
         self._df = Counter(t for tf in self._tf for t in tf)
@@ -84,4 +84,4 @@ class PassageWriter:
 
 def load_documents(path: Path) -> list[Document]:
     rows = json.loads(path.read_text(encoding="utf-8"))["documents"]
-    return [Document(r["id"], r["title"], r["text"], r["version"], r["access"]) for r in rows]
+    return [Document(r["id"], r["title"], r["text"], r["version"], r["access"], tuple(r.get("asked_as", ()))) for r in rows]

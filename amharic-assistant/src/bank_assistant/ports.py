@@ -46,6 +46,12 @@ class Talker(Protocol):
 
     def talk(self, session_id: str, text: str, accounts: list[Account]) -> Talked: ...
 
+    def urgent(self, text: str) -> bool:
+        """True for words about suicide or self-harm, which no document or balance should answer."""
+
+    def works_out(self, text: str) -> bool:
+        """True for a sum, which the talker's own code works out."""
+
 
 class Adviser(Protocol):
     """Optional approved advice. Grader A checks that an entry fits the question, grader B that the answer stays within it.
@@ -55,6 +61,14 @@ class Adviser(Protocol):
     """
 
     def advise(self, question: str) -> dict[str, Any] | None: ...
+
+
+class DocumentGrader(Protocol):
+    """Optional second look at the documents by the chat model: find picks by meaning, fits is grader A."""
+
+    def find(self, question: str) -> list[Document]: ...
+
+    def fits(self, question: str, document: Document) -> float: ...
 
 
 class SpeechToText(Protocol):

@@ -80,8 +80,14 @@ Code: `assistant.py`, which owns the order of every step.
 greetings, transfers, bills and messages the rules could not place, and it can ask for what is missing over several
 turns. It fills in a request as a card to look at, and no code can send it. Balances, quoted documents, refusals, lost
 cards, spending and any question that a document is near stay with the rules. If the model fails, the fixed reply is used.
-Its replies are not checked against a document, so they can be wrong. `ports.Adviser` is the place for approved advice
-with two graders: one checks that an entry fits the question, the other that the answer stays within the entry.
+Its own replies are not checked against a document, so they can be wrong.
+
+**Two graders** can be added with an advice file. Both ask the same model with its add-on switched off:
+
+- **Grader A checks retrieval.** The model picks a document from the list of titles, then scores whether it answers the
+  question. It is quoted only if the word search also ranked it in its top 3; otherwise its title is offered to tap.
+- **Grader B checks the answer.** Money advice is worded from one entry. If the wording adds or changes something, the
+  entry itself is shown instead. When no entry fits, the assistant says it has no approved advice.
 
 An LLM could also word the document answers. It would replace `PassageWriter` behind the `AnswerWriter` port. The
 assistant already rejects any answer with a number that is not in the document.

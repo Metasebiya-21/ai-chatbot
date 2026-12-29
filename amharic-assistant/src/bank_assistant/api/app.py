@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -28,8 +29,8 @@ from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.assistant import MAX_CHARS, Assistant
 from bank_assistant.build import build_assistant
 from bank_assistant.models import Session
-from bank_assistant import gemination, spoken
-from bank_assistant.ports import Adviser, SpeechToText, TextToSpeech
+from bank_assistant import gemination, replies, spoken
+from bank_assistant.ports import SpeechToText, TextToSpeech
 from bank_assistant.wire import to_json
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -97,14 +98,14 @@ def _talker_from_env():
     return GemmaTalker(Path(folder))
 
 
-def _adviser_from_env(talker) -> Adviser | None:
-    """A Python file with make(complete, judge) -> object with advise(question). It uses the chat model that is already running."""
+def _advice_module(talker):
+    """A Python file with Advice(complete, judge, entries) and make(complete, judge). It uses the running chat model."""
     if not (talker and (file := os.getenv("ASSISTANT_ADVICE_FILE"))):
         return None
     spec = importlib.util.spec_from_file_location("assistant_advice", file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.make(talker.complete, talker.judge)
+    return module
 
 
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
@@ -124,7 +125,8 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
 
     @app.get("/api/demo")
     def demo() -> dict[str, Any]:
-        return {"customers": bank.customers(), "speech": speech is not None, "voice": voice is not None}
+        return {"customers": bank.customers(), "speech": speech is not None, "voice": voice is not None,
+                "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start]}
 
     # DEMO ONLY: picking a customer stands in for the bank app's login. In the real app the
     # customer id must come from the login token, or anyone could read anyone's balance.
@@ -184,7 +186,15 @@ def _default_app() -> FastAPI:
     audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
     speech = _speech_from_env()
     talker = _talker_from_env()
-    assistant = build_assistant(data, bank, audit, talker=talker, adviser=_adviser_from_env(talker))
+    documents = os.getenv("ASSISTANT_DOCUMENTS")
+    adviser = grader = None
+    if advice := _advice_module(talker):
+        from bank_assistant.adapters.gemma import GradedDocuments
+        adviser = advice.make(talker.complete, talker.judge)
+        if documents:  # the made-up documents are few, and the word search was tuned on them
+            grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge))
+    assistant = build_assistant(data, bank, audit, talker=talker, adviser=adviser, grader=grader,
+                                documents_file=Path(documents) if documents else None)
     return create_app(assistant, bank, speech, _voice_from_env(speech), talker.close if talker else None)
 
 

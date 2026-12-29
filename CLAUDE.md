@@ -59,7 +59,8 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_VOICE_DIR`, `ASSISTANT_VOICE_BASE_DIR` | Chatterbox Amharic adapter and its base model; both are needed |
 | `ASSISTANT_VOICE_SAMPLE` | WAV of the speaker to imitate, recorded with their consent. Default: the sample shipped with the model |
 | `ASSISTANT_GEMMA_DIR` | Folder holding the chat model's `brain` package. Needs `llama-server` on PATH. The model is private: never commit it, its instructions or its test questions |
-| `ASSISTANT_ADVICE_FILE` | Python file with the approved advice and its two graders. Only used together with the chat model |
+| `ASSISTANT_ADVICE_FILE` | Python file with the advice entries and the two graders: `make(complete, judge)` and `Advice(complete, judge, entries)`. Only used together with the chat model |
+| `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
 
 ### How it decides
@@ -88,7 +89,18 @@ text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed
 With a chat model (`adapters/gemma.py`), `_with_talker` runs after the rules. The model only replies to greetings,
 transfers, bills and messages the rules could not place. Balances, quoted documents, refusals, lost cards, spending and
 any question that a document is near stay with the rules, because the model made up a bank service when asked about one.
-It can fill in a request as a `Card` to look at; nothing can send it. Approved advice, if set, is tried before the model.
+It can fill in a request as a `Card` to look at; nothing can send it.
+
+With `ASSISTANT_ADVICE_FILE` two graders run on plain Gemma (add-on off):
+
+- **Grader A, retrieval.** `_second_look` has the model pick a document from the titles and score whether it answers the
+  question. The document is quoted only if it is also in the word search's top 3 and scores `FITS` (0.65). Otherwise
+  titles are offered, or nothing when the score is under `UNRELATED` (0.05).
+- **Grader B, answer.** Money advice is written from one entry. If the answer adds or changes something, the entry's own
+  words are shown. With no fitting entry the assistant says it has no approved advice.
+
+Words that suggest the customer may be in danger go to the chat model's fixed reply before anything else.
+A question takes about 5 seconds and advice 15 to 30 without a GPU.
 
 The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.6, `ANSWER_SCORE` 0.25,
 `CHOICE_SCORE` 0.1, `ANSWER_MARGIN` 0.85.
