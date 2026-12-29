@@ -174,7 +174,7 @@ def _talker_from_env():
     if not (folder := os.getenv("ASSISTANT_GEMMA_DIR")):
         return None
     from bank_assistant.adapters.gemma import GemmaTalker
-    return GemmaTalker(Path(folder))
+    return GemmaTalker(Path(folder), _switched_on("ASSISTANT_CHAT_SEARCH", "on"))
 
 
 def _advice_modules(talker):

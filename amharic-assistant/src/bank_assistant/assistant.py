@@ -23,6 +23,7 @@ MAX_CHARS = 500
 ROUTE_CONFIDENCE = 0.6  # below this the assistant asks instead of acting
 GUESS_CONFIDENCE = 0.7  # the same for the chat model's guess at a message the router could not place
 SHORT = 8  # words. A longer message that the router calls something else is a story or a question, not a cut-off request
+WHAT_TO_DO = re.compile(r"ምን (?:ላድርግ|ይሻል|ልበል)|ይሻላል|ወይስ")  # asks for advice in so many words, so nothing was cut off
 COMPLETE = 6  # words. From here on, a message without an amount or an order is taken as it is: cut-off requests are shorter
 ANSWER_SCORE = 0.25     # best document must cover this much of the question
 CHOICE_SCORE = 0.1      # below this the documents are not even worth offering
@@ -223,6 +224,9 @@ class Assistant:
         if (gives_way and ruled.kind is ReplyKind.UNSURE and self._checks_answer(session) and not talking
                 and not self._talker.works_out(text) and any(s.get("picked") for s in trace.steps)):
             return ruled  # with the check on, a message that a bank document is near never gets the model's own words
+        if gives_way and any(s["step"] == "memory" and s.get("found") == "nothing" for s in trace.steps):
+            # It asks for something from this chat that nobody said. The chat model made up a name here.
+            return Reply(ReplyKind.CHAT, replies.NOT_TOLD)
         return self._talk(session, text, ruled, trace) if gives_way else ruled
 
     def _checks_answer(self, session: Session) -> bool:
@@ -372,7 +376,7 @@ class Assistant:
         elif self._reader and MY_NAME.fullmatch(text):
             route, sure, d["found"] = Route.GREETING, True, "a name"
         unclear = ((not sure or route is Route.OTHER and len(tokens(text)) <= SHORT)
-                   and (len(tokens(text)) < COMPLETE or _orders(text)))
+                   and (len(tokens(text)) < COMPLETE or _orders(text)) and not WHAT_TO_DO.search(text))
         if (self._reader and unclear and not any(p.search(text) for p in (DONE, TOLD, ASKS)) and not self._model_asked(session)
                 and (guess := self._guess(text, trace))):
             route, sure = guess, True

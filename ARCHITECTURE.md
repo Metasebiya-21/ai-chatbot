@@ -287,6 +287,11 @@ stateDiagram-v2
   is answered, and the transfer waits.
 - **Other follow-ups** are rewritten by Gemma with what they refer to, and then answered from the documents as usual. So
   memory never supplies a bank fact.
+- **Questions about the chat itself** ("what is my shop's rent?") are answered from a short list of facts. After a reply,
+  Gemma updates the list in the background: a new value replaces the old one (`facts.py`). It also gets the last 5
+  messages and the 5 closest earlier ones of the same chat, found by word search (`ASSISTANT_CHAT_SEARCH=off` leaves these
+  out). No other chat is ever searched, and PINs, balances and account numbers are never kept. If nobody said it, the
+  assistant says so. Weak spot: after a correction the old value sometimes comes back.
 
 1. **Guard:** stops empty or very long text, and PINs typed into the chat.
 2. **Router:** picks one of nine routes with a confidence. Below 0.6 it does not act on the route.

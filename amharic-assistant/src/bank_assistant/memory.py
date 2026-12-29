@@ -18,6 +18,7 @@ _SAID = re.compile(
     r"|(?:ብዬ|ብዬህ|ብዬሽ|ብያችሁ|ነግሬህ|ነግሬሽ|ያልኩ|ያልኩህ|ያልኩሽ|ያልኩት) (?:ነበር|ነው)|ያልኩ[ህሽት]?\s*[?？]")
 _WHICH = re.compile(r"ማን|የት|ወዴት|መቼ|ስንት|ምን|የትኛ")
 _SERVICE = re.compile(r"እንዴት|ይቻላል|እችላለሁ|ይችላል|ያስከፍላል|ያስፈልጋል|ምንድን ነው|ምንድነው|ባንክ")
+_MINE = re.compile(r"([ቤቴሜሬሴሼኬኔዬዴጄሌጬፌጌኜቼጤዼ](?:\s+ሥራ|\s+ስራ|\s+ስም)?)\s+(?:ምንድን ነው|ምንድነው)")  # "what is my work?", unlike "what is an overdraft?"
 _NO_FACT = re.compile(rf"[?？]|{_SERVICE.pattern}|እፈልጋለሁ")
 
 
@@ -34,7 +35,7 @@ def asks(text: str, said: Iterable[str], known: Set[str]) -> str:
     """How the message points back into the chat, or "". `said`: what the customer wrote. `known`: words of the documents."""
     if _SAID.search(text):
         return SAID
-    if not _WHICH.search(text) or _SERVICE.search(text) or len(tokens(text)) > 9:
+    if not _WHICH.search(text) or _SERVICE.search(_MINE.sub(r"\1 ምን ነው", text)) or len(tokens(text)) > 9:
         return ""
     asked, found, known = _words(text), "", {_short(w) for w in known}
     for line in said:

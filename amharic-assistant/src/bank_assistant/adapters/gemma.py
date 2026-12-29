@@ -17,18 +17,21 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
-from bank_assistant import replies
+from bank_assistant import facts, replies
 from bank_assistant.amharic import fold, tokens
 from bank_assistant.flows import OTHER, OWN, PHONE, WALLET, Reading, Task
 from bank_assistant.models import Account, Card, Document, Route, Talked
 from bank_assistant.ports import TalkerUnavailable
 
 CONVERSATIONS_KEPT = 200
+SAID_KEPT = 500  # the customer's own messages in one conversation, for questions about it
+PAUSE = 1.5  # seconds without a message before the facts are updated, so that a customer who goes on writing never waits for it
 AIRTIME = "የአየር ሰዓት"  # as the model names this service
 # "Top up my own phone": the model asked for whom, although it had been told.
 OWN_AIRTIME = re.compile(r"(?=.*(?:^|\s)(?:ለራሴ|ለኔ|ለእኔ)(?:\W|$))(?=.*(?:ካርድ|የአየር ሰዓት|ኤርታይም)).*(?:^|\s)ሙ[ላይ](?:ልኝ|\W|$)")
@@ -130,13 +133,6 @@ CHAT:
 {chat}
 LAST: {text}
 REWRITTEN:"""
-RECALL = """You are an Amharic bank app. The customer asks about something said earlier in this chat. Answer in one short Amharic sentence, only from the chat, and address the customer politely (እርስዎ, ስምዎ, ነግረውኛል). If it was not said, say that they have not told you. Never give a balance.
-
-CHAT:
-{chat}
-{facts}
-QUESTION: {text}
-ANSWER:"""
 JOINING = re.compile("ስንት|ነው|ናቸው|ምን|እንዴት|መቼ|የት|ለምን|ይቻላል|እችላለሁ|ይችላል|አለ|ስለ|ላይ|ውስጥ|ለ?ማግኘት|ጊዜ")
 KEPT = 10  # messages the model sees in full, about five turns; of older ones only the customer's own words are kept
 NOTE = "ቀደም ብዬ ያልኳቸው፦ "
@@ -148,7 +144,8 @@ ABOUT_ME = re.compile(r"ነኝ|አለኝ|አሉኝ|(?:^|\s)[ለከየ]?(?:ልጄ
 
 
 class GemmaTalker:
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, search_chat: bool = True) -> None:
+        self._search_chat = search_chat  # whether a question about the chat also sees its closest earlier messages
         if str(folder) not in sys.path:
             sys.path.insert(0, str(folder))
         self._chat = importlib.import_module("brain.chat_v5")
@@ -156,6 +153,41 @@ class GemmaTalker:
         self._talks: dict[str, object] = {}
         self._memory = threading.Lock()  # for _talks. Never held while the model works, so a fixed reply does not wait for it
         self._server = self._chat.start()
+        self._news, self._newest = threading.Event(), 0.0
+        threading.Thread(target=self._compact, daemon=True).start()
+
+    # ---------- what the customer told, compacted (facts.py) ----------
+
+    def _keep(self, talk, text: str) -> None:
+        """Called with _memory held. A PIN, a code or an account number is never kept."""
+        if not hasattr(talk, "said"):
+            talk.said, talk.facts, talk.new = [], [], []
+        line = " ".join(text.split())[:200]
+        if len(tokens(line)) < 2 or facts.SECRET.search(line):
+            return
+        talk.said, talk.new = [*talk.said, line][-SAID_KEPT:], [*talk.new, line]
+        self._newest = time.monotonic()
+        self._news.set()
+
+    def _compact(self) -> None:
+        """In the background, after the reply: the model writes what changed in the list of facts."""
+        while True:
+            self._news.wait()
+            while (rest := self._newest + PAUSE - time.monotonic()) > 0:
+                time.sleep(rest)
+            with self._memory:
+                self._news.clear()
+                talk = next((t for t in reversed(self._talks.values()) if getattr(t, "new", None)), None)
+                if not talk:
+                    continue
+                self._news.set()  # until nothing is left
+                new, talk.new, known = talk.new[:3], talk.new[3:], list(talk.facts)
+            try:
+                changed = facts.apply(known, self.complete(facts.request(known, new), 220, scale=0))
+            except (OSError, RuntimeError, KeyError, ValueError):
+                continue  # these messages stay among the ones that the word search finds
+            with self._memory:
+                talk.facts = changed
 
     def talk(self, session_id: str, text: str, accounts: list[Account]) -> Talked:
         # "APP:" is how the bank app itself reports a result, so a customer must not be able to write it.
@@ -163,6 +195,7 @@ class GemmaTalker:
         with self._lock:
             with self._memory:
                 talk = self._talk_of(session_id)
+                self._keep(talk, text)
             self._tell_balance(talk, accounts)
             self._shorten(talk)
             if own := self._own_airtime(talk, text):
@@ -179,7 +212,10 @@ class GemmaTalker:
             said["why"] = "assumed another bank"
         card = said["card"] and Card(said["card"]["service"], tuple((k, v) for k, v in said["card"]["rows"]))
         if card and card.service == AIRTIME:  # "50 ብር", as on every other card, also when the customer said it in words
-            card = Card(card.service, tuple((k, self._in_digits(v)) for k, v in card.rows))
+            rows = tuple((k, self._in_digits(v)) for k, v in card.rows)
+            for (_, words), (_, digits) in zip(card.rows, rows):
+                said["text"] = said["text"].replace(words, digits)
+            card = Card(card.service, rows)
         return Talked(said["text"], card or None, said["why"])
 
     def _in_digits(self, value: str) -> str:
@@ -292,6 +328,7 @@ class GemmaTalker:
         """A turn that the rules answered, so that the model knows the whole conversation and not only its own part."""
         with self._memory:
             talk = self._talk_of(session_id)
+            self._keep(talk, text)
             talk.history += [{"role": "user", "content": _no_numbers(text)}, {"role": "assistant", "content": _no_numbers(said)}]
             self._shorten(talk)
 
@@ -312,24 +349,22 @@ class GemmaTalker:
 
     def told(self, session_id: str) -> list[str]:
         talk = self._talks.get(session_id)
-        return [line.partition(": ")[2] for line in self._as_text(talk).split("\n") if line.startswith("Customer: ")] if talk else []
+        return [*getattr(talk, "said", ()), *getattr(talk, "facts", ())]
 
     def recall(self, session_id: str, text: str, sure: bool = True) -> str | None:
         """Answers a question about the conversation itself, such as "do you remember my name?"."""
-        talk = self._talks.get(session_id)
-        if not talk or not talk.history:
+        with self._memory:
+            talk = self._talks.get(session_id)
+            said, known = list(getattr(talk, "said", ())), list(getattr(talk, "facts", ()))
+        if not said:
             return None
-        chat = self._as_text(talk)
-        own = self.told(session_id)
-        wanted = NAME if re.search(r"ስሜ|ማን ነኝ", text) else ABOUT_ME  # shown again, because the model overlooks them
-        facts = "\n".join(f"- {line}" for line in own if wanted.search(line))
-        facts = facts and f"\nWHAT THE CUSTOMER TOLD ABOUT THEMSELVES IN THIS CHAT:\n{facts}\n"
-        said = self.complete([{"role": "user", "content": RECALL.format(chat=chat, facts=facts, text=text)}], 80, scale=0)
-        said = re.sub(r"[*_#`]", "", said).strip().split("\n")[0].strip()
-        money = self._chat.money
-        if not sure and NOT_TOLD.search(said):
-            return None
-        return None if not said or money.numbers(said) - money.numbers(f"{chat} . {text}") else said
+        money, told = self._chat.money, _whole_thousands(" . ".join((*known, *said, text)))
+        for search in ((True, False) if self._search_chat else (False,)):  # a number that nobody said: once more, from the facts alone
+            answer = self.complete(facts.question(known, said, text, search), 60)
+            answer = re.sub(r"[*_#`]", "", answer).partition(">>")[0].strip().split("\n")[0].strip()
+            if answer and not money.numbers(_whole_thousands(answer)) - money.numbers(told):
+                return None if not sure and NOT_TOLD.search(answer) else answer
+        return None
 
     @staticmethod
     def _as_text(talk) -> str:
@@ -475,6 +510,11 @@ def _whole(name: str, text: str) -> str:
 def _no_numbers(text: str) -> str:
     """Account and phone numbers stay out of what the model remembers. Amounts stay in."""
     return re.sub(r"\d{8,}|(?:\d{2,4}[ -]){3,}\d{1,4}", "•••", text)
+
+
+def _whole_thousands(text: str) -> str:
+    """Writes "12 ሺ" and "8 ሺ 250" as 12000 and 8250, so that they equal the same amount in words."""
+    return re.sub(r"(?<!\d)(\d{1,3})\s*(?:ሺህ|ሺ|ሽህ)(?:\s+(\d{1,3})(?!\d))?", lambda m: str(int(m[1]) * 1000 + int(m[2] or 0)), text)
 
 
 class SwitchedAdvice:

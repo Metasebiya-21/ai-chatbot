@@ -87,6 +87,7 @@ CANCELLED = "እሺ፣ ተሰርዟል። ምንም አልተላከም።"
 CONFIRMED = "ይህ ማሳያ ስለሆነ ምንም አልተላከም። በእውነተኛው መተግበሪያ እዚህ ላይ በፒንዎ ያጸድቃሉ።"
 MAYBE_FRAUD = "ይጠንቀቁ፣ ይህ ማጭበርበር ሊሆን ይችላል። ማንም ቢጠይቅዎት ገንዘብ አይላኩ፣ ፒንዎን ወይም ኮድ አይንገሩ። በመጀመሪያ ባለሙያችንን ያማክሩ።"
 NOTHING_OPEN = "የተጀመረ ጥያቄ የለም። በምን ልርዳዎት?"
+NOT_TOLD = "ይህን አልነገሩኝም።"
 BALANCE_SHOWN = "ቀሪ ሂሳብ በመተግበሪያው ታይቷል።"  # what is remembered of a balance: that it was shown
 RESUME = Option("የጀመርኩትን ቀጥል", "የጀመርኩትን ቀጥል")
 NOT_CAUGHT = "ይቅርታ፣ አልያዝኩትም።"

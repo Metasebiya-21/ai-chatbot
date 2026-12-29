@@ -68,6 +68,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_GEMMA_DIR` | Folder holding the chat model's `brain` package. Needs `llama-server` on PATH. The model is private: never commit it, its instructions or its test questions |
 | `ASSISTANT_ADVICE_FILE` | Python file with the advice entries and the two graders: `make(complete, judge)`, or `make(complete, judge, entail)` to use the NLI model itself. `documents_grader.py` beside it, with `Advice(complete, judge, entries)`, searches and grades the documents; without it the advice file does. Only used together with the chat model |
 | `ASSISTANT_GRADER_A`, `ASSISTANT_GRADER_B` | `on` or `off`. **By default A is off and B is on** (decided for the demo). Keep the code of both. Testers can switch A on the screen, separately for bank answers and advice; the choice goes with each `/api/ask` as `grade_documents` and `grade_advice` |
+| `ASSISTANT_CHAT_SEARCH` | `on` (default) or `off`. Whether a question about the chat also gets the 5 closest earlier messages of that same chat, or only the facts and the last 5 messages |
 | `ASSISTANT_NLI_DIR` | Folder with `model.onnx` and `tokenizer.json` of an NLI model. It then does grader B's check instead of the chat model, sentence by sentence (`ASSISTANT_NLI_BY_SENTENCE`, `on` by default). Needs the `check` extra and 1.1 GB of memory. `run.sh` uses `private/nli` if it is there |
 | `ASSISTANT_CHECK_ANSWER` | `on` or `off` (default). "Answer or say not found": before a document is quoted, plain Gemma gets only its text and either answers or says that the answer is not there. Then the customer is told so, or, if the message is a worry about money and no question about the bank, gets the approved advice. Gemma's wording is never shown. Testers can switch it on the screen (`check_answer`) |
 | `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
@@ -101,9 +102,11 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
 
 1. **Memory** (`_meant`, `resolve`): a short follow-up is rewritten with what it refers to ("ክፍያውስ?" after an overdraft
    question becomes a question about the overdraft fee), then routed like any other message. A rewrite that brings in a
-   new word is thrown away. A question about the chat itself ("do you remember my name?") goes to `recall` (`memory.py`). The model
-   sees about five turns; of older ones it keeps a note of the customer's words. Refused turns (PINs), balances and
-   account numbers are never remembered. Memory lasts for one session.
+   new word is thrown away. A question about the chat itself ("do you remember my name?") goes to `recall` (`memory.py`). It is
+   answered from a list of facts (`facts.py`) that the model updates in the background after a reply, so that a new value
+   replaces the old one, plus the last 5 customer messages and the 5 closest earlier ones of the same chat by word search.
+   An answer with a number that nobody said is dropped. In ordinary replies the model sees about five turns and a note.
+   Refused turns (PINs), balances and account numbers are never remembered. Memory lasts for one session.
 2. **Open task** (`flows.py`, `_continue_task`): transfers and bills are a small state graph. The task holds the details
    so far and the question just asked. The model only reads details out of the words (`read`); the code picks the next
    step and writes every question. Another question half way is answered and the task waits. Nothing can be sent.
@@ -157,6 +160,7 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 |---|---|
 | `assistant.py` | The order of decisions. Start here |
 | `ports.py` | A Protocol for each replaceable part. To swap a model or the bank API, write an adapter and wire it in `build.py` (speech and voice: `api/app.py`) |
+| `facts.py` | The list of facts about one chat: how it is updated, searched and asked |
 | `memory.py` | Whether a message asks about something said earlier in the chat |
 | `models.py` | Data shared by every part: `Route`, `ReplyKind`, `Reply`, `Session`, `Trace` |
 | `flows.py` | The transfer and bill graph: steps, next question, what a changed detail clears |

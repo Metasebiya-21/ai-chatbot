@@ -54,7 +54,7 @@ class Talker(Protocol):
         """Adds a turn that the rules answered to the conversation."""
 
     def told(self, session_id: str) -> list[str]:
-        """What the customer wrote in this conversation, as far as it is kept."""
+        """What the customer wrote in this conversation, as far as it is kept, and the facts made from it."""
 
     def recall(self, session_id: str, text: str, sure: bool = True) -> str | None:
         """Answers a question about the conversation itself, from the conversation only.
