@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
 import re
 import sys
 import threading
@@ -50,13 +51,23 @@ class GemmaTalker:
         return Talked(said["text"], card or None, said["why"])
 
     def complete(self, messages: list[dict[str, str]], max_tokens: int = 200) -> str:
-        """The same model without a conversation or a balance, for the advice graders."""
-        body = {"messages": messages, "temperature": 0, "max_tokens": max_tokens,
-                "chat_template_kwargs": {"enable_thinking": False}}
+        """The trained model without a conversation or a balance, to word approved advice."""
+        said = self._ask(messages, max_tokens, self._chat.STRENGTH)
+        return said["message"]["content"].strip()
+
+    def judge(self, prompt: str) -> dict[str, float]:
+        """The first word the model would answer, with probabilities. The graders ask plain Gemma, add-on off."""
+        said = self._ask([{"role": "user", "content": prompt}], 1, 0, logprobs=True, top_logprobs=20)
+        first = said["logprobs"]["content"][0]["top_logprobs"]
+        return {t["token"]: math.exp(t["logprob"]) for t in first}
+
+    def _ask(self, messages, max_tokens: int, strength: float, **more) -> dict:
+        body = {"messages": messages, "temperature": 0, "max_tokens": max_tokens, "lora": [{"id": 0, "scale": strength}],
+                "chat_template_kwargs": {"enable_thinking": False}, **more}
         request = urllib.request.Request(f"http://127.0.0.1:{self._chat.PORT}/v1/chat/completions",
                                          json.dumps(body).encode(), {"Content-Type": "application/json"})
         with self._lock, urllib.request.urlopen(request, timeout=80) as r:
-            return json.load(r)["choices"][0]["message"]["content"].strip()
+            return json.load(r)["choices"][0]
 
     def close(self) -> None:
         """Stop the model with the app, or it keeps its memory and its port."""

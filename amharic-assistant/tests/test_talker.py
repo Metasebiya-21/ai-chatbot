@@ -86,13 +86,21 @@ def test_approved_advice_comes_before_the_model():
     model, advice = StandIn(), Advice(FOUND)
     reply = Chat(talker=model, adviser=advice)("ደሞዜ ቶሎ ያልቃል፣ እንዴት ልቆጥብ?")
     assert reply.text == FOUND["text"] and not model.heard
+    assert reply.source.version == replies.ADVICE_DRAFT
     assert any(s.get("grader_b") == "within the entry" for s in reply.trace)
 
 
-def test_no_fitting_entry_leaves_it_to_the_model():
+def test_other_talk_is_left_to_the_model():
     model = StandIn()
     Chat(talker=model, adviser=Advice(None))("ደሞዜ ቶሎ ያልቃል፣ እንዴት ልቆጥብ?")
     assert len(model.heard) == 1
+
+
+def test_advice_without_an_approved_entry_is_declined():
+    model = StandIn()
+    found = {**FOUND, "text": None, "entry_id": None, "title": None, "grader_a": "no entry fits"}
+    reply = Chat(talker=model, adviser=Advice(found))("ደሞዜ ቶሎ ያልቃል፣ እንዴት ልቆጥብ?")
+    assert reply.text == replies.NO_ADVICE and not model.heard
 
 
 def test_advice_never_sees_a_transfer_or_a_bank_question():

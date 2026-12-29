@@ -50,7 +50,8 @@ class Talker(Protocol):
 class Adviser(Protocol):
     """Optional approved advice. Grader A checks that an entry fits the question, grader B that the answer stays within it.
 
-    None means that no entry fits. Otherwise: text, entry_id, title, grader_a, grader_b, used_entry_text.
+    None means that the message is not about money advice. Otherwise: text, entry_id, title, grader_a, grader_b,
+    used_entry_text. text is None when it is about advice but no approved entry fits.
     """
 
     def advise(self, question: str) -> dict[str, Any] | None: ...

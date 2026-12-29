@@ -99,10 +99,13 @@ class Assistant:
                 d["result"] = "failed"
                 return None
             if found is None:
-                d["grader_a"] = "no entry fits"
+                d["result"] = "not about money advice"
                 return None
-            d.update({k: found[k] for k in ("entry_id", "grader_a", "grader_b", "used_entry_text")})
-        return Reply(ReplyKind.CHAT, found["text"])
+            d.update({k: found.get(k) for k in ("entry_id", "grader_a", "grader_b", "used_entry_text")})
+        if found["text"] is None:
+            return Reply(ReplyKind.UNSURE, replies.NO_ADVICE, options=(replies.SPECIALIST,))
+        entry = Document(found["entry_id"], found["title"], found["text"], replies.ADVICE_DRAFT, "public")
+        return Reply(ReplyKind.CHAT, found["text"], source=entry)
 
     @staticmethod
     def _gives_way(session: Session, ruled: Reply, talking: bool, text: str) -> bool:

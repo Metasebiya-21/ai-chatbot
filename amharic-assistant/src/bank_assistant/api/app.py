@@ -98,13 +98,13 @@ def _talker_from_env():
 
 
 def _adviser_from_env(talker) -> Adviser | None:
-    """A Python file with make(complete) -> object with advise(question). It uses the chat model that is already running."""
+    """A Python file with make(complete, judge) -> object with advise(question). It uses the chat model that is already running."""
     if not (talker and (file := os.getenv("ASSISTANT_ADVICE_FILE"))):
         return None
     spec = importlib.util.spec_from_file_location("assistant_advice", file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.make(talker.complete)
+    return module.make(talker.complete, talker.judge)
 
 
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
