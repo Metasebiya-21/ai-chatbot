@@ -9,6 +9,7 @@ It prepares a request, such as a transfer, as rows to show. It cannot send anyth
 from __future__ import annotations
 
 import contextlib
+import copy
 import importlib
 import json
 import math
@@ -98,18 +99,19 @@ class SwitchedAdvice:
     """The advice file with either grader switched off. A grader that is off is never asked, and nothing is held back."""
 
     def __init__(self, advice, grader_a: bool, grader_b: bool) -> None:
-        self._advice, self._grader_a, self._grader_b = advice, grader_a, grader_b
-        if not grader_a:
-            advice.grade_a = lambda question, entry: 1.0
+        self._grader_a, self._grader_b = grader_a, grader_b
         if not grader_b:
             advice.grade_b = lambda question, entry, answer: 1.0
+        self._graded, self._ungraded = advice, copy.copy(advice)
+        self._ungraded.grade_a = lambda question, entry: 1.0
 
-    def advise(self, question: str) -> dict | None:
+    def advise(self, question: str, grade: bool | None = None) -> dict | None:
+        grade = self._grader_a if grade is None else grade
         # Grader A also kept greetings and the weather away from the entries, so ask first what the message is about.
-        if not self._grader_a and self._advice.is_advice(question) < 0.5:
+        if not grade and self._ungraded.is_advice(question) < 0.5:
             return None
-        found = self._advice.advise(question)
-        if found and not self._grader_a:
+        found = (self._graded if grade else self._ungraded).advise(question)
+        if found and not grade:
             found["grader_a"] = "off"
         if found and not self._grader_b:
             found["grader_b"] = "off"

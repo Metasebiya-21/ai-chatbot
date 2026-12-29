@@ -60,13 +60,15 @@ class Adviser(Protocol):
     used_entry_text. text is None when it is about advice but no approved entry fits.
     """
 
-    def advise(self, question: str) -> dict[str, Any] | None: ...
+    def advise(self, question: str, grade: bool | None = None) -> dict[str, Any] | None:
+        """grade switches grader A for this question; None keeps the setting the server was started with."""
+        ...
 
 
 class DocumentGrader(Protocol):
     """Optional second look at the documents by the chat model: find picks by meaning, fits is grader A.
 
-    grades is False when grader A is switched off. find is then still used, and fits is not.
+    grades says whether grader A is on when a session has not set it. When it is off, find is still used and fits is not.
     """
 
     grades: bool

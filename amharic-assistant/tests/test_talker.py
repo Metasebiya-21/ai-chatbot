@@ -3,10 +3,10 @@
 import pytest
 
 from bank_assistant import replies
-from bank_assistant.models import Card, ReplyKind, Talked
+from bank_assistant.models import Card, Reply, ReplyKind, Talked
 from bank_assistant.ports import TalkerUnavailable
 from bank_assistant.wire import to_json
-from test_assistant import Chat
+from test_assistant import Chat, DATA
 
 K = ReplyKind
 
@@ -74,7 +74,8 @@ class Advice:
     def __init__(self, found):
         self.found, self.asked = found, []
 
-    def advise(self, question):
+    def advise(self, question, grade=None):
+        self.grade = grade
         self.asked.append(question)
         return self.found
 
@@ -126,7 +127,7 @@ class Grader:
         return [self.by_id[self.doc_id]]
 
     def fits(self, question, document):
-        assert self.grades, "grader A was asked although it is off"
+        assert self.fit is not None, "grader A was asked although it is off"
         return self.fit
 
 
@@ -194,3 +195,44 @@ def test_a_switch_overrides_the_default(monkeypatch):
     assert _switched_on("ASSISTANT_GRADER_A", "off")
     monkeypatch.setenv("ASSISTANT_GRADER_A", "off")
     assert not _switched_on("ASSISTANT_GRADER_A", "on")
+
+
+def test_a_tester_can_switch_grader_a_during_a_conversation():
+    ask = "ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?"
+    advice = Advice(FOUND)
+    chat = Chat(talker=StandIn(), adviser=advice, grader=Grader("atm-limit", 0.2, grades=False))
+    assert chat(ask).source.doc_id == "atm-limit"
+    chat.session.grade_documents = chat.session.grade_advice = True
+    assert chat(ask).kind is K.UNSURE
+    chat("ደሞዜ ቶሎ ያልቃል፣ እንዴት ልቆጥብ?")
+    assert advice.grade is True
+
+
+def test_one_message_can_switch_grader_a_for_advice():
+    from bank_assistant.adapters.gemma import SwitchedAdvice
+    advice = SwitchedAdvice(Entries(), False, True)
+    assert advice.advise("ልቆጥብ?", grade=True)["text"] is None
+    assert advice.advise("ልቆጥብ?")["text"] == "ከጽሑፉ"  # and the next message is back to the setting
+
+
+def test_the_screen_gets_the_switches_and_sends_them_with_the_message():
+    from fastapi.testclient import TestClient
+    from bank_assistant.adapters.demo_bank import DemoBank
+    from bank_assistant.api.app import create_app
+    seen = []
+
+    class Watching:
+        start = replies.START
+
+        def handle(self, session, text):
+            seen.append((session.grade_documents, session.grade_advice))
+            return Reply(K.CHAT, "ሰላም")
+
+    bank = DemoBank(DATA / "demo_bank.json")
+    client = TestClient(create_app(Watching(), bank, None, grader_a={"documents": False, "advice": False}))
+    demo = client.get("/api/demo").json()
+    assert demo["grader_a"] == {"documents": False, "advice": False}
+    body = {"session_id": client.post("/api/session", json={"customer_id": demo["customers"][0]["id"]}).json()["session_id"], "text": "ሰላም"}
+    client.post("/api/ask", json={**body, "grade_documents": True, "grade_advice": False})
+    client.post("/api/ask", json=body)
+    assert seen == [(True, False), (None, None)]

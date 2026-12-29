@@ -53,7 +53,8 @@ ASSISTANT_GEMMA_DIR=/path/to/gemma-v6/app uv run --no-sync uvicorn bank_assistan
 Two more variables work with it: `ASSISTANT_ADVICE_FILE`, a Python file with advice entries and the two graders, and
 `ASSISTANT_DOCUMENTS`, a JSON file to use instead of the made-up `data/documents.json`. The
 first grader (does it fit the question?) is off and the second (does the answer stay within the entry?) is on; set
-`ASSISTANT_GRADER_A` or `ASSISTANT_GRADER_B` to `on` or `off` to change that. On 4 CPU cores a question took about
+`ASSISTANT_GRADER_A` or `ASSISTANT_GRADER_B` to `on` or `off` to change that. Two switches
+above the text box do the same for the first grader while the app runs. On 4 CPU cores a question took about
 1 second and advice about 10 without them, and about 5 and 15 to 30 with them. The first question after a start can wait about 25 more.
 
 ## How a message is handled

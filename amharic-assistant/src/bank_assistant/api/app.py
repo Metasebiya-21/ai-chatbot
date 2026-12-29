@@ -73,6 +73,9 @@ class StartRequest(BaseModel):
 class AskRequest(BaseModel):
     session_id: str
     text: str = Field(max_length=MAX_CHARS * 4)  # the assistant explains its own, shorter limit
+    # Grader A on the testers' switches. Left out: as the server was started.
+    grade_documents: bool | None = None
+    grade_advice: bool | None = None
 
 
 def _speech_from_env() -> SpeechToText | None:
@@ -113,7 +116,10 @@ def _switched_on(name: str, default: str) -> bool:
 
 
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
-               voice: TextToSpeech | None = None, on_stop: Callable[[], None] | None = None) -> FastAPI:
+               voice: TextToSpeech | None = None, on_stop: Callable[[], None] | None = None,
+               grader_a: dict[str, bool] | None = None) -> FastAPI:
+    """grader_a: how grader A starts, for each of "documents" and "advice" that has one. It becomes switches on the screen."""
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         yield
@@ -130,7 +136,7 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
     @app.get("/api/demo")
     def demo() -> dict[str, Any]:
         return {"customers": bank.customers(), "speech": speech is not None, "voice": voice is not None,
-                "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start]}
+                "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start], "grader_a": grader_a or {}}
 
     # DEMO ONLY: picking a customer stands in for the bank app's login. In the real app the
     # customer id must come from the login token, or anyone could read anyone's balance.
@@ -143,6 +149,7 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
     @app.post("/api/ask")
     def ask(body: AskRequest) -> dict[str, Any]:
         session = sessions.get(body.session_id)
+        session.grade_documents, session.grade_advice = body.grade_documents, body.grade_advice
         reply = assistant.handle(session, body.text)
         reply_id = secrets.token_urlsafe(8)
         session.spoken[reply_id] = (spoken.reply(reply), bool(reply.accounts))
@@ -191,16 +198,19 @@ def _default_app() -> FastAPI:
     speech = _speech_from_env()
     talker = _talker_from_env()
     documents = os.getenv("ASSISTANT_DOCUMENTS")
-    adviser = grader = None
+    adviser = grader = switches = None
     if advice := _advice_module(talker):
         from bank_assistant.adapters.gemma import GradedDocuments, SwitchedAdvice
         grader_a, grader_b = _switched_on("ASSISTANT_GRADER_A", "off"), _switched_on("ASSISTANT_GRADER_B", "on")
         adviser = SwitchedAdvice(advice.make(talker.complete, talker.judge), grader_a, grader_b)
+        switches = {"advice": grader_a}
         if documents:  # the made-up documents are few, and the word search was tuned on them
             grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge), grades=grader_a)
+            switches = {"documents": grader_a, **switches}
     assistant = build_assistant(data, bank, audit, talker=talker, adviser=adviser, grader=grader,
                                 documents_file=Path(documents) if documents else None)
-    return create_app(assistant, bank, speech, _voice_from_env(speech), talker.close if talker else None)
+    return create_app(assistant, bank, speech, _voice_from_env(speech), talker.close if talker else None,
+                      switches)
 
 
 app = _default_app()

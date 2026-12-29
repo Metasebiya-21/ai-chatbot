@@ -94,6 +94,9 @@ titles are offered to tap.
 - **Grader B checks the answer.** If the wording adds or changes something, the entry itself is shown instead. It
   does not notice that the entry is the wrong one for the question; that is grader A's job.
 
+Testers can also switch grader A on the screen while the demo runs, separately for bank answers and for money advice.
+A real customer's screen must not have these switches.
+
 An LLM could also word the document answers. It would replace `PassageWriter` behind the `AnswerWriter` port. The
 assistant already rejects any answer with a number that is not in the document.
 

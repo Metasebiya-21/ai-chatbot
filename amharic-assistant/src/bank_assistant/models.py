@@ -124,6 +124,9 @@ class Session:
     offered: tuple[Document, ...] = ()  # documents shown as choices, waiting for a tap
     talking: bool = False  # the chat model wrote the last reply, so a short answer belongs to it
     misses: int = 0  # requests in a row that were not understood or not answered
+    # Grader A as set on the testers' switches: for bank documents and for advice. None: as the server was started.
+    grade_documents: bool | None = None
+    grade_advice: bool | None = None
     # reply id -> (what to read out, whether it holds the customer's own data), latest few
     spoken: dict[str, tuple[str, bool]] = field(default_factory=dict)
     seen_at: float = field(default_factory=time.monotonic)
