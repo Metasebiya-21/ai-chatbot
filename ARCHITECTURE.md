@@ -175,6 +175,7 @@ Measured in December 2026 on 4 CPU cores with no GPU.
 | Router, typed requests by native speakers | 626 of 640 right; banking requests 170 of 176 |
 | Hohe, 320 random clips of people reading, from [Dataset.ET](https://huggingface.co/datasets/snapwre/amharic-speech) | 19.5% of words wrong; its makers report 16.1% on the full test set |
 | Speech to intent, 48 banking requests spoken by Chatterbox | Addis Scribe 46 right and Hohe 45, against 47 when typed |
+| Addis Scribe on 310 of those same clips | 24.4% of words wrong, against 19.6% for Hohe |
 | Addis Scribe, time for one short request, with Gemma and the voice loaded | about 2 seconds; 4 for the first, which loads the model |
 | Addis Scribe, memory | about 0.5 GB while listening |
 | Hohe reading Chatterbox back, 15 sentences | 11.3% of words wrong, against 12.2% for people reading the same sentences |

@@ -133,7 +133,10 @@ echo "Starting Gemma$both. This can take a few minutes the first time."
 ) &
 if [ -n "$late" ]; then
   # The chat does not wait for them. $$ becomes the assistant on the next line, and the download stops when it stops.
-  echo "Still installing, once only:$(case "$late" in *speech*) echo " the microphone (0.4 GB)" ;; esac)$(case "$late" in *voice*) echo " the voice (3.5 GB)" ;; esac). You can use the chat meanwhile; they turn on by themselves."
+  coming=""
+  if [ -n "${ASSISTANT_SPEECH_READY:-}" ]; then coming=" the microphone (0.4 GB)"; fi
+  if [ -n "${ASSISTANT_VOICE_READY:-}" ]; then coming="${coming:+$coming and} the voice (3.5 GB)"; fi
+  echo "Still installing, once only:$coming. You can use the chat meanwhile; they turn on by themselves."
   .venv/bin/python scripts/get_voice.py "$P" $$ $late &
 fi
 exec .venv/bin/uvicorn bank_assistant.api.app:app --port "$port" --log-level warning

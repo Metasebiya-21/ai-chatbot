@@ -175,6 +175,7 @@ are read aloud from clips recorded in `demo/voice/`. `data/questions_eval.json` 
 |---|---|
 | Rules, replies, documents or thresholds | Copy any new logic into `demo/engine.js`, then `python scripts/build_demo.py && python scripts/check_demo.py`. It must report `0 different` |
 | `amharic.py` or `router.features` | `python scripts/train_router.py`, then `python scripts/evaluate.py` |
+| `run.sh` | Run it with bash 3.2, the version on every Mac: `bash -n` with a newer one misses errors. For example, no `case` inside `$(...)` |
 | Routing or search | `python scripts/evaluate.py`, and compare `results/evaluation.md` with the version before |
 | A reply that the demo reads aloud, or `gemination.json` | `python scripts/record_demo.py ...`: needs the models, up to an hour without a GPU. Until then a changed reply has no listen button |
 
