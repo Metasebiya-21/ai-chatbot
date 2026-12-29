@@ -31,7 +31,7 @@ _BANK = re.compile(r"[ሂሒ]ሳብ|ብድር|ካርድ|ቀሪ|ፒን|ክፍያ|
 _ONESELF = re.compile(r"[ሌሔሜሬሴሼቄቤቴቼኔኜኤኬዌዜዤዬዴጄጌጤጬጼፄፌፔሁኩኝ](?=\W|$)|(?:አለን|ነን|[ላማራሳሻቃባታቻናኛካዋዛያዳጃጋጣጫጻፋ]ችን|ናል|ለን)(?=\W|$)|(?:^|\s)የም[ኖነሠሰኖ]\S+")
 _ASKS = re.compile(r"[?？]|ማን(?=\W|$)|የት(?=\W|$)|መቼ|ስንት|ምን|የትኛ|እንዴት|ለምን|ይቻላል|እችላለሁ|ይችላል|እፈልጋለሁ|ፈልጌ|ወይስ|(?:^|\s)[ልይት]\S+\s+(?:ወይ|እንዴ)")
 
-# About a card, an account or the app, or only a name for a service ("seeing my full card number"): never a mere fact.
+# About a card, an account or the app, or only a name for a service ("changing my photo"): never a mere fact.
 _OF_THE_BANK = re.compile(r"ካርድ|[ሂሒ]ሳቤ|አካውንቴ|አፑ|አፕ|መተግበሪያ|ኤቲኤም|(?:^|\s)[መማ]\S+(?<![ላለ])[ትቅድርልስክግብምንዝጥፍ]\s*$")
 
 

@@ -14,7 +14,7 @@ def test_a_sentence_about_oneself_may_only_tell(text):
 
 
 @pytest.mark.parametrize("text", ["የሱቄ ኪራይ ስንት ነው?", "ለልጄ እንዴት ልቆጥብ", "ሂሳብ መክፈት እፈልጋለሁ", "ልበደር ወይስ ልጠብቅ ሱቄን", "ሰላም",
-                                  "የካርዴን ሙሉ ቁጥር ማየት", "የልጄን ገንዘብ በየወሩ መላክ"])
+                                  "የልጄን ፎቶ መቀየር", "የልጄን ገንዘብ በየወሩ መላክ"])
 def test_questions_and_wishes_do_more_than_tell(text):
     assert not memory.may_tell(text)
 
