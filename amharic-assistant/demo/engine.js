@@ -101,11 +101,14 @@ export function makeAssistant(core) {
     if (B.other_banks.some(b => fold(text).includes(b))) said = `${R.OTHER_BANK} ${said}`;
     return reply('balance', said, {accounts: shown.map(a => ({name: a.name, number: masked(a), balance: money(a), status: a.status}))});
   }
+  const {WANTED, STRANGER, BAIT, KNOWN} = Object.fromEntries(Object.entries(core.scams).map(([k, v]) => [k, new RegExp(v)]));
+  const scam = text => { const t = fold(text); return WANTED.test(t) && (STRANGER.test(t) || BAIT.test(t) && !KNOWN.test(t)); };
   function decide(s, text, trace) {
     const guard = {step: 'guard'}; trace.push(guard);
     if (!tokens(text).length) { guard.found = 'empty'; return reply('unsure', R.NOT_UNDERSTOOD, {options: start}); }
     if (chars(text).length > L.MAX_CHARS) { guard.found = 'too long'; return reply('refused', R.TOO_LONG); }
     if (secret(text)) { guard.found = 'secret in chat'; return reply('refused', R.PIN_IN_CHAT); }
+    if (scam(text)) { guard.found = 'may be a scam'; s.offered = []; s.last = 'card'; return reply('handoff', R.MAYBE_FRAUD, {options: [R.SPECIALIST]}); }
     guard.found = 'nothing';
     const tapped = s.offered.find(d => fold(d.title) === fold(text)); s.offered = [];
     if (tapped) { s.last = 'question'; return answer(tapped, trace); }

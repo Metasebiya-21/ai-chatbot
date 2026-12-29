@@ -1,0 +1,37 @@
+"""Scam stories in the customer's own words: someone met online, or a stranger, wants money first.
+
+For customs, a parcel, a prize, a visa or a job. Plain rules, checked before the memory, the documents and the chat model,
+because a story full of words such as gift and customs otherwise finds the document on sending gifts. Wrongly warning
+costs a customer one more tap; missing it can cost their savings. demo/engine.js holds a copy.
+"""
+
+from __future__ import annotations
+
+import re
+
+from bank_assistant.amharic import fold
+
+
+def _any(words: str) -> str:
+    return "(?:" + "|".join(fold(w) for w in words.split()) + ")"
+
+
+_PAY = _any("ክፈል ክፈይ ክፈሉ ላክ ላኪ ላኩ አስገባ አስገቢ አስገቡ አስተላልፍ አስተላልፊ ስጠኝ ስጪኝ")
+_SAID = _any("አለኝ አለችኝ አሉኝ አለን አሉን ብሎ ብላ ብለው ብሎኛል ብላኛለች ብለውኛል ይለኛል ትለኛለች ይሉኛል ይላል ትላለች ይላሉ እያለ እያለኝ ተብዬ ተብሎ ተባልኩ ተብያለሁ")
+_THAT = _any("እንድከፍል እንድልክ እንዳስገባ እንዳስተላልፍ እንድሰጠ")
+_ASKS = _any("ጠየቀኝ ጠየቀችኝ ጠየቁኝ ጠይቆኛል ጠይቃኛለች ጠይቀውኛል ይጠይቀኛል ትጠይቀኛለች ይጠይቁኛል እየጠየቀኝ እየጠየቀችኝ እየጠየቁኝ ተጠየቅኩ ተጠየቅሁ")
+_MONEY = _any("ብር ገንዘብ ክፍያ ዶላር")
+# Somebody else wants the customer to pay: "pay, he said", "so that I send", "asked me for money".
+WANTED = re.compile(rf"(?:^|\s){_PAY}\S*\s+(?:\S+\s+)?{_SAID}|(?:^|\s){_THAT}|{_MONEY}.*\s\S*{_ASKS}")
+STRANGER = re.compile(_any("ፌስቡክ ፌስቡክ facebook ቴሌግራም telegram ኢንስታግራም instagram ዋትስአፕ ዋትሳፕ whatsapp ቲክቶክ tiktok ኦንላይን online ኢንተርኔት ድረገጽ ድረ-ገጽ "
+                      "የማላውቀው የማላውቃት የማላውቃቸው የማላውቅ የማናውቀው የማይታወቅ ያልታወቀ ያላየሁት ያላየኋት ያላገኘሁት የተዋወቅኩት የተዋወቅኳት የተዋወቅሁት ያገኘሁት ያገኘኋት እጮኛ"))
+BAIT = re.compile(_any("ጉምሩክ ካስተም እሽግ ፓርስል ፖስታ ካርጎ ሎተሪ ሎቶሪ ሽልማት ሽልማቱ እድለኛ ዕድለኛ አሸንፈሃል አሸንፈሻል አሸንፈዋል ቪዛ ውርስ ሥራ ስራ ቅጥር ቀጣሪ"))
+# People the customer knows can ask for money for a visa or a parcel. Met online still counts first.
+KNOWN = re.compile(rf"(?:^|\s)[ለከየበ]?{_any('እናቴ አባቴ ወንድሜ እህቴ ባለቤቴ ባሌ ሚስቴ ልጄ ልጄን አጎቴ አክስቴ ጓደኛዬ ጓደኛየ አለቃዬ አለቃየ አሠሪዬ')}")
+
+
+def story(text: str) -> bool:
+    said = fold(text).lower()
+    if not WANTED.search(said):
+        return False
+    return bool(STRANGER.search(said) or BAIT.search(said) and not KNOWN.search(said))

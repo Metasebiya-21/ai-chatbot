@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from bank_assistant import amharic, assistant, balances, replies, search
+from bank_assistant import amharic, assistant, balances, replies, scams, search
 
 DATA, DIST = ROOT / "data", ROOT / "dist"
 read = lambda name: json.loads((DATA / name).read_text(encoding="utf-8"))
@@ -21,6 +21,7 @@ core = {
     "balances": {"kinds": [{"kind": k, "name": n, "stems": sorted(s)} for k, n, s in balances.KIND_STEMS],
                  "relatives": sorted(balances.RELATIVES), "other_banks": balances.OTHER_BANKS,
                  "secret_words": balances.SECRET_WORDS, "not_follow_up": balances.NOT_FOLLOW_UP},
+    "scams": {k: getattr(scams, k).pattern for k in ("WANTED", "STRANGER", "BAIT", "KNOWN")},
     "replies": {**said, "STATUS": replies.STATUS, "LATER": {r.value: t for r, t in replies.LATER.items()},
                 "SHOW_BALANCE": option(replies.SHOW_BALANCE), "SPECIALIST": option(replies.SPECIALIST),
                 "START": [option(o) for o in replies.START]},

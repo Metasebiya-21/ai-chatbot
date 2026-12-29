@@ -20,6 +20,7 @@ extra = json.loads((data / "router_extra.json").read_text(encoding="utf-8"))
 texts = [t for t, _ in load("dev") + load("test")] + [q["q"] for s in ("dev", "test") for q in questions[s]]
 texts += [t for k, v in extra.items() if k != "note" for t in v]
 texts += ["", "???", "ሀ" * 501, "የቁጠባ ሂሳቤ", "የ1000200051291 ቀሪ ሂሳብ ስንት ነው", "የካርዴን ፒን ወደ 4821 ቀይርልኝ", "ያለ ፒን 10000 ብር ላክ", "1,500 ብር"]
+texts += ["ሎተሪ ወጣልህ ገንዘብ ላክ አሉኝ", "የፌስቡክ እጮኛዬ ለጉምሩክ 15000 ብር ላኪልኝ አለኝ", "እናቴ ለቪዛ 5000 ብር ላኪልኝ አለችኝ", "የጉምሩክ ክፍያ በአፑ መክፈል ይቻላል?"]
 follow = ["ቀሪ ሂሳቤ ስንት ነው?", "የቁጠባውስ?", "ተንቀሳቃሹስ?", "የእናቴ ሂሳብ ስንት ነው", "ለልጄ ሂሳብ መክፈት እችላለሁ?", "የልጆች ቁጠባ ሂሳብ", "ወርቅ ትገዛላችሁ?", "ቀልድ ንገረኝ"]
 chats = [[c, [t]] for c in ("selam",) for t in texts] + [[c, follow] for c in ("selam", "dawit", "hana", "yonas")]
 

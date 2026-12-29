@@ -12,7 +12,7 @@ import hashlib
 import re
 import time
 
-from bank_assistant import balances, flows, replies
+from bank_assistant import balances, flows, replies, scams
 from bank_assistant.amharic import fold, mask, tokens, usual_words
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, DocumentGrader, Retriever,
@@ -69,8 +69,9 @@ class Assistant:
         if self._talker and self._talker.urgent(text):
             reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
         else:
-            meant = self._meant(session, text, trace)
-            recalled = self._recall(session, text, trace)
+            warn = scams.story(text)  # these words go to the rules as they are
+            meant = text if warn else self._meant(session, text, trace)
+            recalled = None if warn else self._recall(session, text, trace)
             reply = recalled or self._reply(session, meant, trace)
             if recalled:
                 self._remember(session, text, reply, trace)
@@ -265,6 +266,10 @@ class Assistant:
             if balances.writes_secret(text):
                 d["found"] = "secret in chat"
                 return Reply(ReplyKind.REFUSED, replies.PIN_IN_CHAT)
+            if scams.story(text):
+                d["found"] = "may be a scam"
+                session.task, session.offered, session.last_route = None, (), Route.CARD  # like a lost card, the fixed words stay
+                return Reply(ReplyKind.HANDOFF, replies.MAYBE_FRAUD, options=(replies.SPECIALIST,))
             d["found"] = "nothing"
             tapped = next((doc for doc in session.offered if fold(doc.title) == fold(text)), None)
             session.offered = ()
