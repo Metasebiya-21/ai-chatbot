@@ -19,10 +19,10 @@ def _env(name: str, default: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    # LLM (any OpenAI-compatible endpoint; Ollama by default)
-    llm_base_url: str = _env("LLM_BASE_URL", "http://localhost:11434/v1")
-    llm_api_key: str = _env("LLM_API_KEY", "ollama")  # Ollama ignores it, the client requires one
-    llm_model: str = _env("LLM_MODEL", "llama3.2:3b")
+    # LLM (any OpenAI-compatible endpoint; by default Gemma as amharic-assistant/run.sh starts it)
+    llm_base_url: str = _env("LLM_BASE_URL", "http://localhost:8766/v1")
+    llm_api_key: str = _env("LLM_API_KEY", "local")  # a local server ignores it, the client requires one
+    llm_model: str = _env("LLM_MODEL", "gemma-v6")
 
     # Retrieval models
     embed_model: str = _env("EMBED_MODEL", "BAAI/bge-small-en-v1.5")

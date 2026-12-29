@@ -1,11 +1,11 @@
-# How this project mirrors a bank's Llama 3.2 3B assistant
+# How this project mirrors a bank's own small-model assistant
 
 This repo is a research build on public data (HotpotQA, Wikipedia paragraphs), not a bank system.
 It mirrors one because it runs under the same constraints and fails the same way. Below, the
 "bank assistant" means an internal or customer-facing assistant with this profile, which is an
 assumption, not a description of any specific bank:
 
-- **Model:** Llama 3.2 3B, self-hosted, so no customer data leaves the bank.
+- **Model:** a small language model, self-hosted, so no customer data leaves the bank.
 - **Knowledge:** a closed set of documents (product terms, fees, policies, procedures), not the web.
 - **Rule #1:** answer only from those documents; when unsure, say so and hand off. A confident
   wrong answer about a fee or a rule is worse than "I don't know".
@@ -16,7 +16,7 @@ assumption, not a description of any specific bank:
 
 | Bank requirement | What this repo does | Where |
 |---|---|---|
-| Same model, self-hosted | `llama3.2:3b` through any OpenAI-compatible endpoint (Ollama here; vLLM in production). The model name is config, never code. | [config.py](../src/ai_chatbot/config.py), [generator.py](../src/ai_chatbot/rag/generator.py) |
+| Self-hosted model | Gemma version 6 through a local OpenAI-compatible endpoint. The model name is config, never code. | [config.py](../src/ai_chatbot/config.py), [generator.py](../src/ai_chatbot/rag/generator.py) |
 | Closed knowledge base | Answers come only from a fixed corpus (1,991 paragraphs). No web search; the fallback for a bad retrieval is keyword search (BM25) plus a query rewrite over the same corpus. | [retriever.py](../src/ai_chatbot/rag/retriever.py), [executor.py](../src/ai_chatbot/rag/executor.py) |
 | Answer only from the documents | Every retrieval is graded by a cross-encoder; paragraphs judged irrelevant never reach the prompt. Prompts say "using ONLY the passages". | [grader.py](../src/ai_chatbot/rag/grader.py) |
 | Refuse rather than guess | An NLI model checks that the evidence entails the answer. If not, the system tries a stronger strategy, then answers "I don't know". See [refusal-and-evaluation.md](refusal-and-evaluation.md). | [verifier.py](../src/ai_chatbot/rag/verifier.py), [pipeline.py](../src/ai_chatbot/rag/pipeline.py) |
@@ -25,6 +25,8 @@ assumption, not a description of any specific bank:
 | Measured, not assumed | Each layer was measured against the one it builds on, on the same 200 questions, with confidence intervals. | [results/ablation.md](../results/ablation.md) |
 
 ## What a 3B model taught us (this is what transfers)
+
+Measured with the earlier 3B model, before the switch to Gemma.
 
 These are the findings that would apply directly to a bank's 3B assistant:
 

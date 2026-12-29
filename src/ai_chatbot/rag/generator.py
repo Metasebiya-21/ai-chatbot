@@ -1,4 +1,4 @@
-"""Generator adapter for any OpenAI-compatible chat endpoint (Ollama, vLLM, OpenAI, ...)."""
+"""Generator adapter for any OpenAI-compatible chat endpoint (a local Gemma, vLLM, ...)."""
 
 from __future__ import annotations
 
@@ -21,5 +21,7 @@ class OpenAIGenerator:
             model=self.model,
             temperature=self.temperature,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            # Gemma otherwise thinks aloud first, and its server rejects the reply.
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
         )
         return (response.choices[0].message.content or "").strip()

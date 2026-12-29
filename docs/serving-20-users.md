@@ -1,9 +1,12 @@
 # Serving ~20 concurrent users on a single 16 GB GPU
 
-**Status: a plan, not built or load-tested.** Today the system runs on an 8 GB M1 laptop with
-Ollama, which answers one request at a time. The memory numbers below are worked out from the
+**Status: a plan, not built or load-tested.** The system was measured on an 8 GB M1 laptop
+with a server that answers one request at a time. The memory numbers below are worked out from the
 model configs; the throughput claims are what has to be verified with a load test before
 promising anything.
+
+**Written for the earlier 3B language model.** The sizes and times below are for that model, not for Gemma version 6,
+and need working out again before anyone uses this plan.
 
 ## 1. What one question costs (measured, composite system, 200 questions)
 
@@ -22,7 +25,7 @@ the same time), each with a prompt of up to ~2k tokens.
 
 ## 2. Does it fit in 16 GB?
 
-Llama 3.2 3B: 3.21 B parameters, 28 layers, 8 key-value heads × 128 dims.
+The earlier model: 3.21 B parameters, 28 layers, 8 key-value heads × 128 dims.
 
 | Item | Size |
 |---|---|
@@ -48,7 +51,7 @@ clients ──► FastAPI (1 process, admission limit) ──► vLLM (OpenAI-co
                       └── embedder · cross-encoder · NLI on the same GPU (one shared copy each)
 ```
 
-1. **Replace Ollama with vLLM.** vLLM batches requests continuously (new requests join the batch
+1. **Serve the model with vLLM.** vLLM batches requests continuously (new requests join the batch
    between token steps) and stores the KV cache in small pages instead of reserving the maximum
    per request. Settings to start with: `--max-model-len 4096`, `--max-num-seqs 32`,
    `--gpu-memory-utilization 0.80` (leaves ~3 GiB for the small models),
@@ -89,7 +92,7 @@ refusing instead of guessing. Options:
    short asyncio script), ramping from 1 to 30 users.
 2. Record p50/p95 latency, errors and 429s, GPU memory and vLLM's KV-cache usage.
 3. Re-run the 200-question evaluation through the vLLM endpoint, to confirm accuracy and refusal
-   rate match the Ollama numbers (different backends can produce slightly different outputs
+   rate match the laptop numbers (different backends can produce slightly different outputs
    even at temperature 0).
 4. Write the measured numbers into this document in place of the estimates.
 

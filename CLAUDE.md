@@ -30,6 +30,10 @@ uv run --no-sync pytest                                           # about 2 seco
 uv run --no-sync pytest tests/test_assistant.py -k balance        # a few tests
 ```
 
+`bash run.sh` runs it with Gemma on the CPU (Mac or Linux; [MAC.md](amharic-assistant/MAC.md)). It needs the private pack, which
+it unpacks into `amharic-assistant/private/`. Git ignores that folder; never commit it. Gemma version 6 is the only language
+model in this repository; llama.cpp is just the program that runs it.
+
 Without models it runs as a typed chat. Model downloads and pinned versions for speech and reading aloud are in
 `amharic-assistant/README.md`.
 
@@ -164,7 +168,7 @@ and `check_demo.py` needs Node.
 ```bash
 uv sync
 uv run pytest tests     # name the folder: a bare `pytest` here also collects amharic-assistant/ and fails
-uv run uvicorn ai_chatbot.api.http.app:app --port 8000   # needs .env and an OpenAI-compatible LLM, such as Ollama
+uv run uvicorn ai_chatbot.api.http.app:app --port 8000   # needs .env and Gemma running (amharic-assistant/run.sh)
 ```
 
 `Orchestrator.run` in `src/ai_chatbot/rag/pipeline.py` owns the control flow over one `RAGState`:

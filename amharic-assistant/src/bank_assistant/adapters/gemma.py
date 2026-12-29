@@ -78,7 +78,7 @@ class GemmaTalker:
                 "chat_template_kwargs": {"enable_thinking": False}, **more}
         request = urllib.request.Request(f"http://127.0.0.1:{self._chat.PORT}/v1/chat/completions",
                                          json.dumps(body).encode(), {"Content-Type": "application/json"})
-        with self._lock, urllib.request.urlopen(request, timeout=80) as r:
+        with self._lock, urllib.request.urlopen(request, timeout=300) as r:
             return json.load(r)["choices"][0]
 
     def close(self) -> None:

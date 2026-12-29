@@ -40,7 +40,7 @@ Regenerating the diagram image: edit `docs/assets/architecture.html`, then run
 ```bash
 uv sync
 cp .env.example .env                     # models, thresholds, limits
-ollama pull llama3.2:3b && ollama serve  # any OpenAI-compatible endpoint works
+# In a second window, start Gemma: bash amharic-assistant/run.sh (see amharic-assistant/MAC.md)
 uv run python scripts/build_data.py      # data/corpus.jsonl + data/questions.jsonl
 uv run python scripts/evaluate.py --system composite
 uv run python scripts/ablation.py        # all six systems (~4-6 h on an 8 GB M1)
@@ -66,7 +66,9 @@ Calibration scripts: `calibrate.py` (grader thresholds), `calibrate_verifier.py`
 ## Results
 
 200 HotpotQA distractor-dev questions (166 bridge, 34 comparison, all "hard"), closed corpus of
-1,991 paragraphs, `llama3.2:3b`, `bge-small-en-v1.5`, k=5. Each row adds one layer to the system
+1,991 paragraphs, `bge-small-en-v1.5`, k=5.
+**Measured with the earlier language model (named in `results/`), before the switch to Gemma, and not repeated since.**
+ Each row adds one layer to the system
 in its `vs` column. ΔEM is the paired difference; the 95% CI comes from a paired bootstrap.
 
 | system | recall@5 bridge | recall@5 comparison | EM | F1 | abstained | EM answered | LLM calls | latency s | vs | ΔEM | 95% CI |
@@ -110,8 +112,10 @@ in `results/traces/`.
   synthesis prompt and the planner's heuristic rules were all chosen on this set, so every number
   above is optimistic. A held-out split is the next thing to add.
 - **200 questions is small.** A 3-point EM difference is noise here (see the CIs).
+- **Gemma version 6 is trained for Amharic, and most English words were cut from it** to make it small. It can still
+  read English letter by letter, but how well it does on this set has not been measured.
 - **One small local model.** A stronger reader would likely change the picture: planning and
   verification add more when the model can use what they give it.
 - **HotpotQA's `type` labels are noisy;** some "bridge" questions are really comparisons.
-- **Latency is from an 8 GB M1** running Ollama and the NLI model on CPU, under memory pressure in
+- **Latency is from an 8 GB M1** running the earlier language model and the NLI model on CPU, under memory pressure in
   the last two rows.

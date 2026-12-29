@@ -5,7 +5,7 @@
 
 For every answered question in the trace, the LLM restates question + answer as one sentence
 and NLI scores it against the evidence (each doc and each pair of docs), exactly as
-NLIVerifier does (needs Ollama running). The threshold keeps `keep-correct` of the EM-correct answers; the report
+NLIVerifier does (needs Gemma running). The threshold keeps `keep-correct` of the EM-correct answers; the report
 shows how many wrong answers it would reject (send to escalation).
 
 shortcut: traces store titles, not the refiner's kept sentences, so evidence here is the full

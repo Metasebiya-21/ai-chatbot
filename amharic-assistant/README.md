@@ -9,6 +9,9 @@ ports for every model, code that decides, answers checked against the source, an
 
 ## Run it
 
+**With Gemma, on a Mac:** follow [MAC.md](MAC.md). It is one command, `bash run.sh`. Without Gemma, as a typed chat with
+fixed replies:
+
 ```bash
 cd amharic-assistant
 uv venv && uv pip install -e ".[dev]"

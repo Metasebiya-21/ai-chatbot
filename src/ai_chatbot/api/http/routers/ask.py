@@ -70,7 +70,7 @@ def ask(body: AskRequest, orchestrator: Orchestrator = Depends(get_orchestrator)
     try:
         state = orchestrator.run(body.question.strip())
     except openai.APIConnectionError as e:
-        raise HTTPException(503, "LLM endpoint unreachable; is Ollama running?") from e
+        raise HTTPException(503, "LLM endpoint unreachable; is Gemma running?") from e
     return to_response(state, (time.perf_counter() - start) * 1000)
 
 
