@@ -24,7 +24,7 @@ from pathlib import Path
 
 from bank_assistant.amharic import fold, tokens
 from bank_assistant.flows import OTHER, OWN, PHONE, WALLET, Reading, Task
-from bank_assistant.models import Account, Card, Document, Talked
+from bank_assistant.models import Account, Card, Document, Route, Talked
 from bank_assistant.ports import TalkerUnavailable
 
 CONVERSATIONS_KEPT = 200
@@ -59,6 +59,36 @@ FILLER = re.compile(r"\b(?:በዚሁ|በዚህ|እዚሁ|እዚህ|ባንክ|ሂ
 
 
 DONT_KNOW = re.compile(r"አላውቅ|አላስታ|የለኝም|ምን")
+
+GUESS = """Speech recognition wrote down what a customer said to an Amharic bank app. Words can be cut off at the start or the end, and letters can be wrong. What does the customer want? Answer with one letter.
+A: see their own balance
+B: send or transfer money
+C: block a lost or stolen card or an account
+D: pay a bill
+E: top up airtime
+F: see spending or past transactions
+G: ask how something works, a fee, a rate, opening hours
+H: talk to a person
+I: NOT to send or pay, or to cancel
+J: something else, or it cannot be understood
+
+HEARD: ቀሪ ሂሳ
+ANSWER: A
+HEARD: ገንዘብ ማስተላ
+ANSWER: B
+HEARD: ለሰብለ 200 ብር አትላ
+ANSWER: I
+HEARD: ካርዴ ጠፍ
+ANSWER: C
+HEARD: ክፍያው ስን
+ANSWER: G
+HEARD: ዛሬ በጣም
+ANSWER: J
+HEARD: {text}
+ANSWER:"""
+GUESSES = {"A": Route.BALANCE, "B": Route.TRANSFER, "C": Route.CARD, "D": Route.BILL, "H": Route.HUMAN}
+# The other letters change nothing: a question still goes to the documents and the advice, and the rest asks again.
+# F is one of them because the model takes unclear balance requests for spending.
 
 RESOLVE = """You help an Amharic bank app follow a conversation. Rewrite the customer's LAST message so that it can be understood without the chat: put in the person, amount or topic it refers to, in the words of the chat. If it already makes sense alone, or starts a new topic, repeat it unchanged. Do not answer it. Add nothing that was not said. Write only the message, in Amharic.
 
@@ -162,6 +192,8 @@ class GemmaTalker:
         amounts = [halves] if halves else [n for n, _ in money.amounts(rest)]
         if re.search(r"ተኩል|ግማሽ", rest):
             amounts = []  # half of something that was not understood: ask again rather than take a part of it
+        elif amounts and asked != "amount" and _amount_cut(rest, money):
+            amounts = []  # "a hundred" may have been "a hundred and fifty birr": ask
         elif not amounts and asked == "amount":
             amounts = sorted(self._chat.app_check.spoken_numbers(rest)) or [int(n) for n in re.findall(r"\d+", rest)]
         if amounts and amounts[-1]:
@@ -182,13 +214,19 @@ class GemmaTalker:
         kind = {"send": "transfer", "bill": "bill"}.get(words["service"]) or (task.kind if task else None)
         for name in ("bill",) if kind == "bill" else ("recipient", "bank", "wallet"):
             value = words.get(name)
-            if value and self._chat.app_check.heard(value, rest) and not money.numbers(value):
+            if value and self._chat.app_check.heard(value, rest) and not money.numbers(value) and money.same(value.split()[0]) not in money.WORD:
                 found[name] = _whole(value, rest)
         if "wallet" in found:
             found["way"] = WALLET
         elif "bank" in found:
             found["way"] = OTHER
         return Reading(kind, found)
+
+    def guess(self, text: str) -> tuple[Route | None, float]:
+        """One word from plain Gemma. It names a service and never writes the message anew, so it cannot change a name or a number."""
+        said = self.judge(GUESS.format(text=text))
+        letter = max(said, key=said.get).strip()
+        return GUESSES.get(letter), sum(p for word, p in said.items() if word.strip() == letter)
 
     def _read_names(self, text: str, task: Task | None) -> dict:
         context = ""
@@ -366,6 +404,17 @@ def _with_halves(text: str) -> tuple[str, int]:
         if len(read) == 1 and None not in read and all(money.same(w) in money.WORD or w[0].isdigit() for w in words[start:]):
             return text.replace(m[0].removeprefix(" ".join(words[:start])).strip(), " "), read.pop() + scale // 2
     return text, 0
+
+
+def _amount_cut(text: str, money) -> bool:
+    """An amount in words that is the first or last thing heard, so a part of it may be missing.
+
+    Speech recognition writes amounts in words. At the end the word ብር is missing. At the start nobody is named before or after.
+    """
+    words = [money.same(w) for w in re.findall(r"\w+", text)]
+    if not words:
+        return False
+    return words[-1] in money.WORD or words[0] in money.WORD and not any(w[0] == "ለ" and w not in money.WORD for w in words)
 
 
 def _whole(name: str, text: str) -> str:

@@ -13,7 +13,7 @@ import re
 import time
 
 from bank_assistant import balances, flows, replies, scams
-from bank_assistant.amharic import fold, mask, tokens, usual_words
+from bank_assistant.amharic import fold, heard_dont, mask, tokens, usual_words
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, DocumentGrader, Retriever,
                                   Reader, Router, Talker, TalkerUnavailable)
@@ -21,6 +21,8 @@ from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts,
 MAX_CHARS = 500
 # Chosen on data/questions_eval.json "dev" and INJONGO "dev", not on the test splits.
 ROUTE_CONFIDENCE = 0.6  # below this the assistant asks instead of acting
+GUESS_CONFIDENCE = 0.7  # the same for the chat model's guess at a message the router could not place
+SHORT = 8  # words. A longer message that the router calls something else is a story or a question, not a cut-off request
 ANSWER_SCORE = 0.25     # best document must cover this much of the question
 CHOICE_SCORE = 0.1      # below this the documents are not even worth offering
 ANSWER_MARGIN = 0.85    # and the runner-up must score below this share of it
@@ -29,6 +31,8 @@ UNRELATED = 0.05        # below this the documents have nothing to do with it, w
 MISSES_BEFORE_HANDOFF = 2
 # "send", "pay", "transfer", "I want to". Then the words that make it a question after all.
 ORDER = re.compile(r"(?:^|\s)(?:ላክ|ላኪ|ላኩ|ክፈል|ክፈይ|ክፈሉ|አስተላልፍ|አስተላልፊ|አዛውር|አዘዋውር|አስገባ|ሙላ)(?:ልኝ|ልን|ለት|ላት|ው|ት|\b)|እፈልጋለሁ|ልትረዳኝ|እርዳታ|ፈልጌ|እፈልግ")
+# An amount as speech recognition writes it: "forty five birr", "six thousand".
+SAID_AMOUNT = re.compile(r"(?:^|\s)[የከበለ]?(?:መቶ|ሺህ|ሺ|ሽህ|(?:አንድ|ሁለት|ሶስት|ሦስት|አራት|አምስት|ስድስት|ሰባት|ስምንት|ዘጠኝ|አስር|ሃያ|ሀያ|ሰላሳ|ሠላሳ|አርባ|ሃምሳ|ሀምሳ|ስልሳ|ስድሳ|ሰባ|ሰማንያ|ዘጠና) ብር)(?=\s|$)")
 ASKS = re.compile(r"እንዴት|ይቻላል|እችላለሁ|ለምን|ምንድን|ይቆረጣል")
 
 # In the middle of a transfer these start something new; anything else is an answer for the transfer.
@@ -292,7 +296,7 @@ class Assistant:
             return step
         if self._reader and session.open_request:
             # The model once took "leave it" for a name, and then said that the airtime was sent. So it never sees these.
-            if STOP.search(text) or DONT.search(text):
+            if STOP.search(text) or _dont(text):
                 return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
             if session.card_shown and BARE_YES.fullmatch(text):
                 return Reply(ReplyKind.CHAT, replies.CONFIRMED)
@@ -308,11 +312,11 @@ class Assistant:
             routing = self._router.route(text)
             route, sure = routing.route, routing.confidence >= ROUTE_CONFIDENCE
             d.update(route=route.value, confidence=round(routing.confidence, 3))
-            if self._reader and route in (Route.TRANSFER, Route.BILL) and TOLD.search(text):
+            if self._reader and (route in (Route.TRANSFER, Route.BILL) or not sure and _orders(text)) and TOLD.search(text):
                 d["found"] = "someone else told the customer to pay"
                 session.last_route = Route.CARD  # like a lost card, the fixed words stay
                 return Reply(ReplyKind.HANDOFF, replies.MAYBE_FRAUD, options=(replies.SPECIALIST,))
-            if self._reader and DONT.search(text) and not ASKS.search(text):
+            if self._reader and _dont(text) and not ASKS.search(text):
                 d["found"] = "told not to send"  # whatever the router made of it
                 session.last_route = None
                 return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
@@ -325,6 +329,10 @@ class Assistant:
                 return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=self.start)
             if self._continues_balance(session, text, route, sure):
                 route, sure, d["follow_up"] = Route.BALANCE, True, True
+        unclear = not sure or route is Route.OTHER and len(tokens(text)) <= SHORT
+        if (self._reader and unclear and not any(p.search(text) for p in (DONE, TOLD, ASKS)) and not self._model_asked(session)
+                and (guess := self._guess(text, trace))):
+            route, sure = guess, True
 
         previous, session.last_route = session.last_route, route if sure else None
         if sure and route is Route.BALANCE:
@@ -374,6 +382,18 @@ class Assistant:
                 and balances.account_kind(text) is not None
                 and not any(w in fold(text) for w in balances.NOT_FOLLOW_UP))
 
+    def _guess(self, text: str, trace: Trace) -> Route | None:
+        """What a message with a cut-off or misheard word asks for. It only picks the path: names and amounts are always
+        read from the customer's own words, and the graph asks for whatever is missing."""
+        with trace.step("cut off or misheard") as d:
+            try:
+                route, sure = self._reader.guess(text)
+            except (OSError, RuntimeError, KeyError, ValueError):
+                d["guess"] = "failed"
+                return None
+            d["guess"] = f"{route.value} {sure:.2f}" if route else "nothing"
+        return route if route and sure >= GUESS_CONFIDENCE else None
+
     # ---------- transfers and bills: the graph in flows.py ----------
 
     def _start_task(self, session: Session, text: str, trace: Trace) -> Reply | None:
@@ -387,7 +407,7 @@ class Assistant:
     def _continue_task(self, session: Session, text: str, trace: Trace) -> Reply | None:
         """The open task sees a message before the router does. None: the message is about something else."""
         task = session.task
-        if STOP.search(text) or DONT.search(text):
+        if STOP.search(text) or _dont(text):
             session.task = None
             with trace.step("task", kind=task.kind, asked="cancelled"):
                 return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
@@ -547,7 +567,11 @@ class Assistant:
 
 def _orders(text: str) -> bool:
     """The customer tells the assistant to pay or send, rather than asking how or whether it can be done."""
-    return bool(re.search(r"\d", text) or ORDER.search(text)) and not ASKS.search(text)
+    return bool(re.search(r"\d", text) or SAID_AMOUNT.search(text) or ORDER.search(text)) and not ASKS.search(text)
+
+
+def _dont(text: str) -> bool:
+    return bool(DONT.search(text)) or heard_dont(text)
 
 
 def _choices(documents: tuple[Document, ...]) -> tuple[Option, ...]:

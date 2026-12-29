@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import random
+import re
 import sys
 
 from routes import ROOT, load
@@ -10,10 +12,30 @@ sys.path.insert(0, str(ROOT / "src"))
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 
+from bank_assistant import spoken
 from bank_assistant.amharic import fold
 from bank_assistant.router import LinearRouter, features
 
 SCALE = 0.01
+COPIES = 5  # damaged copies of each training request, so that cut-off and misheard words still reach the right path
+
+
+def damage(text: str, rnd: random.Random) -> str:
+    """The request as a microphone may deliver it: up to 30% cut off one end, vowels changed or letters lost."""
+    text = (spoken.text(text) if rnd.random() < 0.5 else text).strip(" ?።!")  # it writes 150 as መቶ ሃምሳ
+    how, cut = rnd.choice(("end", "start", "letters", "letters", "end+letters")), rnd.randint(1, max(1, round(len(text) * 0.3)))
+    if "end" in how:
+        text = text[:-cut]
+    if how == "start":
+        text = text[cut:]
+    if "letters" in how:
+        text = "".join(("" if rnd.random() < 0.15 else _other_vowel(c, rnd)) if c != " " and rnd.random() < 0.15 else c for c in text)
+    return text.strip()
+
+
+def _other_vowel(ch: str, rnd: random.Random) -> str:
+    order = ord(ch) - 0x1200
+    return chr(0x1200 + order - order % 8 + rnd.randrange(7)) if 0 <= order < 0x150 and order % 8 < 7 else ch
 
 
 def main() -> None:
@@ -21,7 +43,11 @@ def main() -> None:
     rows = load("train")
     train = [(t, y) for t, y in rows if fold(t) not in held_out]
     print(f"training on {len(train)} requests ({len(rows) - len(train)} dropped because dev or test repeats them)")
-    vec = TfidfVectorizer(analyzer=features, sublinear_tf=True, min_df=2)
+    rnd = random.Random(3)
+    train += ([(spoken.text(t), y) for t, y in train if re.search(r"\d", t)]
+              + [(d, y) for t, y in train for _ in range(COPIES) if len(d := damage(t, rnd)) > 2])
+    print(f"and on {len(train)} with damaged copies")
+    vec = TfidfVectorizer(analyzer=features, sublinear_tf=True, min_df=6)
     x = vec.fit_transform([t for t, _ in train])
     clf = LogisticRegression(C=20, max_iter=3000, class_weight="balanced").fit(x, [y for _, y in train])
     model = {

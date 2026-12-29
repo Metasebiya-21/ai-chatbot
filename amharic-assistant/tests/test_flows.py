@@ -57,6 +57,9 @@ class Reads(StandIn):
     def read(self, text, task):
         return self.readings.get(text.split()[0], Reading(task.kind) if task else None)
 
+    def guess(self, text):
+        return None, 0.0
+
 
 START = "ለአበበ 150 ብር ላክ"
 

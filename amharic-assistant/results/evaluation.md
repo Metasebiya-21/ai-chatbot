@@ -4,27 +4,25 @@ Written by `scripts/evaluate.py`.
 
 ## Understanding the request (INJONGO Amharic test split, native speakers)
 
-- All requests: 626 of 640 routed correctly.
-- Banking requests: 170 of 176.
-- Acting only when sure (confidence 0.6): acts on 623 of 640, wrong on 6; banking 165 of 176, wrong on 3.
+- All requests: 628 of 640 routed correctly.
+- Banking requests: 171 of 176.
+- Acting only when sure (confidence 0.6): acts on 631 of 640, wrong on 6; banking 170 of 176, wrong on 2.
 - Balance requests: 15 of 16. Shown a balance they did not ask for: 1.
 
 | Request | Should be | Read as | Confidence |
 |---|---|---|---|
-| የቀረኝን ገንዘብ ማየት እፈልጋለሁ | balance | transfer | 0.23 |
-| መታወቂያ ለማሳደስ ስንት ብር ማዘጋጀት ይኖርብኛል? | bill | other | 0.63 |
-| ጠቅላላ የጥገና ወጪዎችሄን ዘርዝርልኝ። | bill | other | 0.62 |
-| ወደ ካርቱም በየትኛው አየር መንገድ ብጠቀም አነስተኛ ብር አወጣለሁ? | other | bill | 0.46 |
-| ከርብቃ ጋር በስልክ አገናኘኝ | other | human | 0.97 |
-| ዝቅተኛ የስብ መጠን ያለው የበአል ምግብ ጠቁመኝ። | other | bill | 0.47 |
-| የቅርብ ጊዜ የኤሌክትሪክ ፍጆታ ወጪዬን ማወቅ እፈልጋለሁ | spending | bill | 0.45 |
-| ላለፈው ዓመት ለነዳጅ ፍጆታ ስንት እንዳወጣሁ ማወቅ አለብኝ | spending | bill | 0.48 |
-| ጊዜ አለኝ | other | balance | 0.64 |
-| እባክህ መደበኛ አካውንቴን ወደ ቁጠባ አካውንት ቀይርልኝ | transfer | card | 0.73 |
-| በቻይንኛ ሰላም እንዴት ይባላል? | other | greeting | 0.59 |
-| የዚህን ምሽት ዝቅተኛውን ሊነግሩኝ ይችላሉ? | other | bill | 0.47 |
-| ዛሬ ከፍተኛ ሞቀት የተመዘገበው ስንት ነው? | other | question | 0.74 |
-| የነገ ከፍተኛ ሙቀት ስንት ነው? | other | question | 0.46 |
+| ምን ያህል ገንዘብ ቆጥቤአለሁ | balance | spending | 0.55 |
+| መታወቂያ ለማሳደስ ስንት ብር ማዘጋጀት ይኖርብኛል? | bill | other | 0.86 |
+| ጠቅላላ የጥገና ወጪዎችሄን ዘርዝርልኝ። | bill | other | 0.39 |
+| ወደ ካርቱም በየትኛው አየር መንገድ ብጠቀም አነስተኛ ብር አወጣለሁ? | other | bill | 0.59 |
+| ከርብቃ ጋር በስልክ አገናኘኝ | other | human | 0.94 |
+| ዝቅተኛ የስብ መጠን ያለው የበአል ምግብ ጠቁመኝ። | other | bill | 0.59 |
+| የቅርብ ጊዜ የኤሌክትሪክ ፍጆታ ወጪዬን ማወቅ እፈልጋለሁ | spending | bill | 0.73 |
+| ጊዜ አለኝ | other | balance | 0.88 |
+| እባክህ መደበኛ አካውንቴን ወደ ቁጠባ አካውንት ቀይርልኝ | transfer | card | 0.59 |
+| የዚህን ምሽት ዝቅተኛውን ሊነግሩኝ ይችላሉ? | other | bill | 0.76 |
+| ዛሬ ከፍተኛ ሞቀት የተመዘገበው ስንት ነው? | other | question | 0.86 |
+| የነገ ከፍተኛ ሙቀት ስንት ነው? | other | question | 0.40 |
 
 ## Questions, dev set (made up by Claude)
 
