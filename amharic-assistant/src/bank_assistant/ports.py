@@ -77,6 +77,10 @@ class Reader(Protocol):
         """None when the message is not for the graph, such as a possible fraud or a service the graph does not have."""
         ...
 
+    def kind(self, text: str) -> str:
+        """"tells" for a message that only tells about the customer's own life, "worry" for a money problem, or "something else"."""
+        ...
+
     def guess(self, text: str) -> tuple[Route | None, float]:
         """What a message that the router could not place asks for, allowing for cut-off and misheard words, and how sure."""
         ...

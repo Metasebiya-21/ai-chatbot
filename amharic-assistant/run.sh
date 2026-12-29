@@ -144,7 +144,8 @@ fi
 server=$(find "$P/llama" -name llama-server -type f | head -1)
 mkdir -p "$P/bin"
 # --device none: CPU only. --cache-ram: by default llama.cpp may keep up to 8 GB of old prompts.
-printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s"\nexec "%s" "$@" --device none --cache-ram 512\n' "$(dirname "$server")" "$server" > "$P/bin/llama-server"
+# With 512 MB the list of advice topics was thrown out after a few messages, and reading it again took 15 seconds.
+printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s"\nexec "%s" "$@" --device none --cache-ram 1024\n' "$(dirname "$server")" "$server" > "$P/bin/llama-server"
 chmod +x "$P/bin/llama-server"
 "$P/bin/llama-server" --version >/dev/null 2>&1 || stop "llama.cpp does not start on this computer. Please send the output of: $P/bin/llama-server --version"
 

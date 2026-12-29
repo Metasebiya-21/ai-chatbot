@@ -122,7 +122,7 @@ class Assistant:
         if session.task and not session.task.paused or session.open_request or text == replies.RESUME.say:
             return text  # the open question already says what the answer is about
         words = tokens(text)
-        if not words or self._points_back(session, text) in (memory.SAID, memory.NEW_WORD) or not (len(words) <= 4 or REFERS.search(text)):
+        if not words or self._points_back(session, text) in (memory.SAID, memory.OWN_LIFE, memory.NEW_WORD) or not (len(words) <= 4 or REFERS.search(text)):
             return text
         if self._reader and (MY_NAME.fullmatch(text) or AIRTIME.search(text)):
             return text
@@ -147,15 +147,17 @@ class Assistant:
             return ""
         way = memory.asks(text, self._talker.told(session.session_id), self._retriever.words)
         busy = session.open_request or session.task and not session.task.paused  # then a word in common proves nothing
-        return "" if busy and way != memory.SAID else way
+        return "" if busy and way not in (memory.SAID, memory.OWN_LIFE) else way
 
     def _recall(self, session: Session, text: str, trace: Trace,
-                ways: tuple[str, ...] = (memory.SAID, memory.NEW_WORD)) -> Reply | None:
-        if self._points_back(session, text) not in ways or len(text) > MAX_CHARS or balances.writes_secret(text):
+                ways: tuple[str, ...] = (memory.SAID, memory.OWN_LIFE, memory.NEW_WORD)) -> Reply | None:
+        way = self._points_back(session, text)
+        if way not in ways or len(text) > MAX_CHARS or balances.writes_secret(text):
             return None
         with trace.step("memory") as d:
             try:
-                said = self._talker.recall(session.session_id, text, self._points_back(session, text) == memory.SAID)
+                said = self._talker.recall(session.session_id, text, way in (memory.SAID, memory.OWN_LIFE))
+                said = said or (replies.NOT_TOLD if way == memory.OWN_LIFE else None)
             except (OSError, RuntimeError, KeyError, ValueError):
                 said = None
             d["found"] = "answered from the conversation" if said else "nothing"
@@ -242,6 +244,8 @@ class Assistant:
             return False
         if asked := next((s for s in trace.steps if s["step"] == "about"), None):  # once for each message
             return asked["found"] == "a question about the bank"
+        if any(s["step"] == "tells something" and s["found"] == "worry" for s in trace.steps):
+            return False
         with trace.step("about") as d:
             try:
                 service = self._grader.about_service(text)
@@ -280,6 +284,8 @@ class Assistant:
         return Reply(ReplyKind.CHAT, said.text)
 
     def _advice(self, session: Session, text: str, trace: Trace) -> Reply | None:
+        if (asked := next((s for s in trace.steps if s["step"] == "advice"), None)):  # once for each message, and it had none
+            return Reply(ReplyKind.UNSURE, replies.NO_ADVICE, options=(replies.SPECIALIST,)) if "result" not in asked else None
         with trace.step("advice") as d:
             try:
                 found = self._adviser.advise(text, session.grade_advice)
@@ -377,6 +383,17 @@ class Assistant:
             route, sure, d["found"] = Route.GREETING, True, "a name"
         unclear = ((not sure or route is Route.OTHER and len(tokens(text)) <= SHORT)
                    and (len(tokens(text)) < COMPLETE or _orders(text)) and not WHAT_TO_DO.search(text))
+        if (self._reader and not self._model_asked(session) and memory.may_tell(text) and not ORDER.search(text) and not TOLD.search(text)
+                and not DONE.search(text) and not (sure and route in (Route.BALANCE, Route.CARD, Route.HUMAN, Route.GREETING))):
+            kind = "tells" if memory.corrects(text, self._told(session)) else self._kind(text, trace)
+            if kind == "tells":
+                session.last_route = None
+                return Reply(ReplyKind.CHAT, replies.NOTED, options=self.start)
+            if (kind == "worry" and self._adviser and not (sure and route in (Route.TRANSFER, Route.BILL))
+                    and (advice := self._advice(session, text, trace)) and advice.kind is ReplyKind.CHAT):
+                session.last_route = None  # the advice comes before the documents: a page that shares a word is no help
+                return advice
+            unclear = unclear and kind != "worry"  # understood, so no word was cut off
         if (self._reader and unclear and not any(p.search(text) for p in (DONE, TOLD, ASKS)) and not self._model_asked(session)
                 and (guess := self._guess(text, trace))):
             route, sure = guess, True
@@ -428,6 +445,18 @@ class Assistant:
                 and not (sure and route in (*replies.LATER, Route.HUMAN))
                 and balances.account_kind(text) is not None
                 and not any(w in fold(text) for w in balances.NOT_FOLLOW_UP))
+
+    def _told(self, session: Session) -> list[str]:
+        return self._talker.told(session.session_id) if self._talker else []
+
+    def _kind(self, text: str, trace: Trace) -> str:
+        """Whether a sentence about the customer's own life only tells something, is a worry about money, or wants something."""
+        with trace.step("tells something") as d:
+            try:
+                d["found"] = self._reader.kind(text)
+            except (OSError, RuntimeError, KeyError, ValueError):
+                d["found"] = "failed"
+        return d["found"]
 
     def _guess(self, text: str, trace: Trace) -> Route | None:
         """What a message with a cut-off or misheard word asks for. It only picks the path: names and amounts are always

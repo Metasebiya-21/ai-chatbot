@@ -244,6 +244,8 @@ class GemmaTalker:
         system = self._chat.system(self._chat.SERVICES, "balance ")
         self._ask([{"role": "system", "content": system}, {"role": "user", "content": "ሰላም"}], 1, self._chat.STRENGTH)
         self.complete([{"role": "user", "content": READ.format(context="", text="ሰላም")}], 1, scale=0)
+        self.kind("ሰላም")
+        self.complete(facts.request([], ["ሰላም"]), 1, scale=0)
 
     def read(self, text: str, task: Task | None) -> Reading | None:
         """The details in one message. Code reads numbers, amounts and ways; the model reads names, and only names said."""
@@ -346,6 +348,12 @@ class GemmaTalker:
         stems = {w[:3] for w in tokens(known)} | {w[1:4] for w in tokens(known)}
         new = [w for w in tokens(said) if w[:3] not in stems and w[1:4] not in stems and not JOINING.match(w)]
         return text if new else said  # small joining words may be new, a new subject may not
+
+    def kind(self, text: str) -> str:
+        """"tells" only when the model is quite sure: a worry that gets a mere "noted" is worse than a fact that gets advice."""
+        said = self.judge(TELLS.format(text=text))
+        a, b = (sum(p for word, p in said.items() if word.strip() == letter) for letter in "AB")
+        return "tells" if a >= 0.8 else "worry" if b >= 0.5 else "something else"
 
     def told(self, session_id: str) -> list[str]:
         talk = self._talks.get(session_id)
@@ -453,6 +461,26 @@ ANSWER: C
 MESSAGE: {question}
 ANSWER:"""
 
+
+TELLS = """A customer writes to a bank's chat in Amharic. Which is it? Answer with one letter.
+A: only tells something about their own life: a name, place, job, family, price, date or amount. No problem and no request
+B: a money problem, worry or plan that calls for advice
+C: asks for something, or reports a problem with the app, a card, an account or a payment
+
+MESSAGE: ቤቴ አዳማ ነው
+ANSWER: A
+MESSAGE: የቤቴ ኪራይ ከአቅሜ በላይ ሆነ
+ANSWER: B
+MESSAGE: የላክሁት ብር አልደረሰም
+ANSWER: C
+MESSAGE: የልጄ ትምህርት ቤት ክፍያ 3 ሺ ብር ሆኗል
+ANSWER: A
+MESSAGE: ወንድሜ ገንዘብ አበድረኝ ይለኛል
+ANSWER: B
+MESSAGE: ካርዴን ማሽኑ ዋጠው
+ANSWER: C
+MESSAGE: {text}
+ANSWER:"""
 
 HALF = re.compile(r"((?:[\w,]+\s+)*?[\w,]+\s+(?:መቶ|ሺህ|ሺ|ሽህ|ሚሊዮን))\s+(?:ተኩል|ከግማሽ)")
 

@@ -7,7 +7,7 @@ It runs on the processor only, with no graphics card, and nothing you type or sa
 | | |
 |---|---|
 | macOS | 13.3 or newer. The voice needs an Apple chip (M1 or newer); an Intel Mac runs everything but the voice |
-| Memory | Gemma, the microphone and the voice together need about 9.5 GB. With 8 GB the Mac has to swap to disk, so it starts but is slow: close every other app first. 16 GB is comfortable |
+| Memory | Gemma, the microphone and the voice together need about 10 GB. With 8 GB the Mac has to swap to disk, so it starts but is slow: close every other app first. 16 GB is comfortable |
 | Free disk | 9 GB |
 | Internet | about 6.5 GB to download, the first time only |
 

@@ -105,8 +105,12 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
    new word is thrown away. A question about the chat itself ("do you remember my name?") goes to `recall` (`memory.py`). It is
    answered from a list of facts (`facts.py`) that the model updates in the background after a reply, so that a new value
    replaces the old one, plus the last 5 customer messages and the 5 closest earlier ones of the same chat by word search.
-   An answer with a number that nobody said is dropped. In ordinary replies the model sees about five turns and a note.
+   A question about the customer's own life (`OWN_LIFE`, "what is my mother's name?") goes there at once, and gets "you
+   have not told me" if nobody said it. An answer with a number that nobody said is dropped. In ordinary replies the model sees about five turns and a note.
    Refused turns (PINs), balances and account numbers are never remembered. Memory lasts for one session.
+   A sentence that may only tell something (`memory.may_tell`) is sorted by the model (`kind`): a fact gets a short
+   "noted", a money worry goes to the advice before any document, and anything else goes on as usual. It must be quite
+   sure (0.8) of a fact, because a worry that only gets "noted" is worse than a fact that gets advice.
 2. **Open task** (`flows.py`, `_continue_task`): transfers and bills are a small state graph. The task holds the details
    so far and the question just asked. The model only reads details out of the words (`read`); the code picks the next
    step and writes every question. Another question half way is answered and the task waits. Nothing can be sent.
