@@ -117,6 +117,7 @@ export function makeAssistant(core) {
     if (tapped) { s.last = 'question'; return answer(tapped, trace); }
     const guess = route(text), step = {step: 'router', route: guess.route, confidence: Math.round(guess.confidence * 1000) / 1000}; trace.push(step);
     let r = guess.route, sure = guess.confidence >= L.ROUTE_CONFIDENCE; const later = Object.hasOwn(R.LATER, r);
+    if (['balance', 'spending', 'bill'].includes(r) && /(?:^|\s)(?:አበ|አላበ|ላበ|ያበ|ተበ|ልበ|ይበ|አልበ|እበ|ብናበ|ስለተበ)[ደድ][ረርሩራሪሬሮ]|(?:መክፈል|መመለስ|መቆጠብ)\S*\s+(?:አልች|አልቻ|አቃተ|አቅቶ|ከበደ|ከብዶ)/u.test(text) && !/ቀሪ|[ሂሒ]ሳቤ|አካውንቴ|ስንት|ምን ያህል|አሳየኝ|አሳይኝ|ንገረኝ|ንገሪኝ/u.test(text) && !/(?:^|\s)(?:ላክ|ላኪ|ላኩ|ክፈል|ክፈይ|ክፈሉ|አስተላልፍ|አስተላልፊ|አዛውር|አዘዋውር|አስገባ|ሙላ)(?:ልኝ|ልን|ለት|ላት|ው|ት|(?![\p{L}\p{N}_]))|እፈልጋለሁ|ልትረዳኝ|እርዳታ|ፈልጌ|እፈልግ/u.test(text)) { sure = false; r = 'other'; step.found = 'a worry, not a request'; }
     if (s.last === 'balance' && tokens(text).length <= 3 && !(sure && (later || r === 'human')) && accountKind(text) && !B.not_follow_up.some(w => fold(text).includes(w))) { r = 'balance'; sure = true; step.follow_up = true; }
     const before = s.last; s.last = sure ? r : null;
     if (sure && r === 'balance') return balance(s, text, trace);

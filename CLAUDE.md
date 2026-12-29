@@ -88,7 +88,7 @@ text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed
 2. **Tapped option:** if the text is the title of a document just offered, answer from that document.
 3. **Router** (`router.py`): TF-IDF over stemmed words, word pairs and 2 to 4 letter groups, with logistic regression
    weights in `data/router.json`. Nine routes: `balance`, `question`, `transfer`, `card`, `spending`, `bill`, `human`,
-   `greeting`, `other`. A short message naming an account right after a balance ("የቁጠባውስ?") stays on the balance path.
+   `greeting`, `other`. A worry about money (`WORRY`: "my uncle asks me to lend him money") is no request. A short message naming an account right after a balance ("የቁጠባውስ?") stays on the balance path.
 4. **Balance path** (`balances.py`): refuses another person's account, works out which kind of account is meant, and
    reads it from the bank. It replies with fixed sentences and says so when the bank's system is down.
 5. **Question path** (`search.py`): BM25 over stems and three-letter groups, on `public` documents only. The top

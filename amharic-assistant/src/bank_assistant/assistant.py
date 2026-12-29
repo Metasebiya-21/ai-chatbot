@@ -53,6 +53,9 @@ YES = re.compile(r"(?:አዎ|እሺ|አረጋግጥ|አረጋግጣለሁ|ላክ
 BARE_YES = re.compile(r"(?:(?:አዎ|አዎን|እሺ|ኦኬ|በቃ|ላክ|ላኪ|ላኩ|ላከው|ላኪው|ላክልኝ|ላኪልኝ|ይላክ|ክፈል|ክፈይ|ክፈለው|ክፈልልኝ|ይከፈል|አረጋግጥ|አረጋግጣለሁ|ቀጥል|ትክክል ነው)(?:[\s፣,።.!]+|$))+")
 # "Send Abebe 150 birr" while the chat model fills in airtime: it names someone else and an amount, so it is a new order.
 NEW_ORDER = re.compile(r"(?=.*\d)(?!.*(?:ካርድ|ኤርታይም|የአየር ሰዓት|ለራሴ|ለኔ|ለእኔ))(?=.*(?:^|\s)[ለየ]\S+\s).*(?:^|\s)(?:ላክ|ላኪ|ላኩ|አስተላልፍ|አስተላልፊ|ክፈል|ክፈይ|ክፈሉ)(?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
+# "My uncle asked me to lend him money", "I can't pay the loan this month": a worry about money, not a request to the bank.
+WORRY = re.compile(r"(?:^|\s)(?:አበ|አላበ|ላበ|ያበ|ተበ|ልበ|ይበ|አልበ|እበ|ብናበ|ስለተበ)[ደድ][ረርሩራሪሬሮ]|(?:መክፈል|መመለስ|መቆጠብ)\S*\s+(?:አልች|አልቻ|አቃተ|አቅቶ|ከበደ|ከብዶ)")
+ACCOUNT = re.compile(r"ቀሪ|[ሂሒ]ሳቤ|አካውንቴ|ስንት|ምን ያህል|አሳየኝ|አሳይኝ|ንገረኝ|ንገሪኝ")
 # "Top up 50 birr of airtime": the chat model or its own code makes the card, and the transfer graph has nothing to read.
 AIRTIME = re.compile(r"(?=.*(?:ካርድ|የአየር ሰዓት|ኤርታይም)).*(?:^|\s)ሙ[ላይ](?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
 # "My name is ...": a greeting, although the router does not know the name.
@@ -346,6 +349,9 @@ class Assistant:
                 return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
             if self._reader and route in (Route.TRANSFER, Route.BILL) and DONE.search(text):
                 sure, route, d["found"] = False, Route.OTHER, "already sent"  # news about the past, not an order
+            if (route in (Route.BALANCE, Route.SPENDING, Route.BILL) and WORRY.search(text)
+                    and not ACCOUNT.search(text) and not ORDER.search(text)):
+                sure, route, d["found"] = False, Route.OTHER, "a worry, not a request"
             if self._reader and session.open_request and NEW_ORDER.search(text):
                 session.open_request, d["found"] = False, "a new order"
             if self._answers(session, text, route, sure):

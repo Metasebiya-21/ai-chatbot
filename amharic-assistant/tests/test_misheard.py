@@ -109,3 +109,15 @@ def test_a_cut_off_transfer_asks_for_whom():
     model = Reads()
     chat = Chat(talker=model, reader=model)
     assert chat("ብር አስተላል").text == replies.ASK["recipient"]
+
+
+@pytest.mark.parametrize("text", ["ዘመዴ ብር አበድረኝ እያለ ይለምነኛል", "ብድሩን በጊዜው መክፈል አቃተኝ", "ብዙ ሰው ጋር ተበድሬያለሁ"])
+def test_a_worry_about_money_is_no_request(text):
+    reply = Chat()(text)
+    assert reply.kind is not ReplyKind.REFUSED and reply.kind is not ReplyKind.BALANCE and reply.kind is not ReplyKind.LATER
+
+
+@pytest.mark.parametrize("text", ["የብድር አካውንቴ ላይ ያለብኝ ቀሪ ሂሳብ ስንት ነው", "ያለብኝን ብድር መክፈል እፈልጋለሁ"])
+def test_a_real_request_about_a_loan_still_is_one(text):
+    trace = Chat()(text).trace
+    assert not any(s.get("found") == "a worry, not a request" for s in trace)

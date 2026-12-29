@@ -6,23 +6,23 @@ Written by `scripts/evaluate.py`.
 
 - All requests: 628 of 640 routed correctly.
 - Banking requests: 171 of 176.
-- Acting only when sure (confidence 0.6): acts on 631 of 640, wrong on 6; banking 170 of 176, wrong on 2.
+- Acting only when sure (confidence 0.6): acts on 632 of 640, wrong on 8; banking 171 of 176, wrong on 3.
 - Balance requests: 15 of 16. Shown a balance they did not ask for: 1.
 
 | Request | Should be | Read as | Confidence |
 |---|---|---|---|
-| ምን ያህል ገንዘብ ቆጥቤአለሁ | balance | spending | 0.55 |
-| መታወቂያ ለማሳደስ ስንት ብር ማዘጋጀት ይኖርብኛል? | bill | other | 0.86 |
-| ጠቅላላ የጥገና ወጪዎችሄን ዘርዝርልኝ። | bill | other | 0.39 |
-| ወደ ካርቱም በየትኛው አየር መንገድ ብጠቀም አነስተኛ ብር አወጣለሁ? | other | bill | 0.59 |
-| ከርብቃ ጋር በስልክ አገናኘኝ | other | human | 0.94 |
-| ዝቅተኛ የስብ መጠን ያለው የበአል ምግብ ጠቁመኝ። | other | bill | 0.59 |
-| የቅርብ ጊዜ የኤሌክትሪክ ፍጆታ ወጪዬን ማወቅ እፈልጋለሁ | spending | bill | 0.73 |
-| ጊዜ አለኝ | other | balance | 0.88 |
-| እባክህ መደበኛ አካውንቴን ወደ ቁጠባ አካውንት ቀይርልኝ | transfer | card | 0.59 |
-| የዚህን ምሽት ዝቅተኛውን ሊነግሩኝ ይችላሉ? | other | bill | 0.76 |
-| ዛሬ ከፍተኛ ሞቀት የተመዘገበው ስንት ነው? | other | question | 0.86 |
-| የነገ ከፍተኛ ሙቀት ስንት ነው? | other | question | 0.40 |
+| ምን ያህል ገንዘብ ቆጥቤአለሁ | balance | spending | 0.65 |
+| መታወቂያ ለማሳደስ ስንት ብር ማዘጋጀት ይኖርብኛል? | bill | other | 0.91 |
+| ጠቅላላ የጥገና ወጪዎችሄን ዘርዝርልኝ። | bill | spending | 0.42 |
+| ወደ ካርቱም በየትኛው አየር መንገድ ብጠቀም አነስተኛ ብር አወጣለሁ? | other | bill | 0.51 |
+| ከርብቃ ጋር በስልክ አገናኘኝ | other | human | 0.92 |
+| ዝቅተኛ የስብ መጠን ያለው የበአል ምግብ ጠቁመኝ። | other | bill | 0.63 |
+| የቅርብ ጊዜ የኤሌክትሪክ ፍጆታ ወጪዬን ማወቅ እፈልጋለሁ | spending | bill | 0.77 |
+| ጊዜ አለኝ | other | balance | 0.81 |
+| እባክህ መደበኛ አካውንቴን ወደ ቁጠባ አካውንት ቀይርልኝ | transfer | card | 0.54 |
+| የዚህን ምሽት ዝቅተኛውን ሊነግሩኝ ይችላሉ? | other | bill | 0.78 |
+| ዛሬ ከፍተኛ ሞቀት የተመዘገበው ስንት ነው? | other | question | 0.90 |
+| የነገ ከፍተኛ ሙቀት ስንት ነው? | other | question | 0.47 |
 
 ## Questions, dev set (made up by Claude)
 

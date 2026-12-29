@@ -89,8 +89,8 @@ To swap a part, write a class with the same methods as its port in `ports.py` an
 
 ## Results
 
-- **Understanding the request:** 626 of 640 correct on the Amharic test split of
-  [INJONGO](https://huggingface.co/datasets/masakhane/InjongoIntent) (native speakers), and 170 of 176 banking requests.
+- **Understanding the request:** 628 of 640 correct on the Amharic test split of
+  [INJONGO](https://huggingface.co/datasets/masakhane/InjongoIntent) (native speakers), and 171 of 176 banking requests.
 - **Questions:** on 37 made-up test questions, 27 of them answerable, 15 were answered at once, 7 had the right
   document one tap away, 4 were missed and 1 got the wrong document. All 10 unanswerable ones were declined.
 
