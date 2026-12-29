@@ -308,7 +308,11 @@ try {
     const label = el('label'), box = el('input'); box.type = 'checkbox'; box.setAttribute('role', 'switch'); box.name = `grade_${what}`; box.checked = on;
     label.append(box, {documents: 'Bank answers', advice: 'Money advice'}[what]); $('testers').append(label); $('testers').hidden = false;
   }
-  voiceOn = Boolean(info.voice); $('auto').hidden = !voiceOn;
+  const voiceState = i => {  // the voice can arrive while the chat is already open
+    voiceOn = Boolean(i.voice); $('auto').hidden = !voiceOn; $('voicenote').textContent = i.voice_note || ''; $('voicenote').hidden = !i.voice_note;
+    if (i.voice_note) setTimeout(async () => { try { voiceState(await (await fetch('api/demo')).json()); } catch { setTimeout(() => voiceState(i), 10000); } }, 10000);
+  };
+  voiceState(info);
   await login();
   if (!onServer) browserVoice(); else if (info.speech) modelVoice();
 } catch (e) {

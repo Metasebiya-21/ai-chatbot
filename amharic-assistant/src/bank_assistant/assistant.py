@@ -13,7 +13,7 @@ import re
 import time
 
 from bank_assistant import balances, flows, replies
-from bank_assistant.amharic import fold, mask, tokens
+from bank_assistant.amharic import fold, mask, tokens, usual_words
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, DocumentGrader, Retriever,
                                   Reader, Router, Talker, TalkerUnavailable)
@@ -62,7 +62,7 @@ class Assistant:
 
     def handle(self, session: Session, text: str) -> Reply:
         start, trace = time.perf_counter(), Trace()
-        text = text.strip()
+        text = usual_words(text.strip()) if self._reader else text.strip()
         if self._talker and self._talker.urgent(text):
             reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
         else:

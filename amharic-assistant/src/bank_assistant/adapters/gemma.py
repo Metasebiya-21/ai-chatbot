@@ -22,7 +22,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
-from bank_assistant.amharic import tokens
+from bank_assistant.amharic import fold, tokens
 from bank_assistant.flows import OTHER, OWN, PHONE, WALLET, Reading, Task
 from bank_assistant.models import Account, Card, Document, Talked
 from bank_assistant.ports import TalkerUnavailable
@@ -184,7 +184,7 @@ class GemmaTalker:
         for name in ("bill",) if kind == "bill" else ("recipient", "bank", "wallet"):
             value = words.get(name)
             if value and self._chat.app_check.heard(value, rest) and not money.numbers(value):
-                found[name] = value
+                found[name] = _whole(value, rest)
         if "wallet" in found:
             found["way"] = WALLET
         elif "bank" in found:
@@ -361,6 +361,16 @@ def _with_halves(text: str) -> tuple[str, int]:
         if len(read) == 1 and None not in read and all(money.same(w) in money.WORD or w[0].isdigit() for w in words[start:]):
             return text.replace(m[0].removeprefix(" ".join(words[:start])).strip(), " "), read.pop() + scale // 2
     return text, 0
+
+
+def _whole(name: str, text: str) -> str:
+    """The name as it was written. The model once cut ላልማዝ down to ማዝ; only a one-letter "to" or "of" may go."""
+    first, *more = name.split()
+    said = re.findall(r"\w+", text)
+    if any(w.startswith(fold(first)) or w[1:].startswith(fold(first)) for w in map(fold, said)):
+        return name
+    written = next((w for w in said if fold(first) in fold(w)), None)
+    return " ".join([written.removeprefix("ለ"), *more]) if written else name
 
 
 def _no_numbers(text: str) -> str:

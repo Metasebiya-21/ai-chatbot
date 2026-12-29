@@ -11,7 +11,8 @@ It runs on the processor only, with no graphics card, and nothing you type leave
 | Free disk | 9 GB |
 | Internet | about 6 GB to download, the first time only |
 
-The Chatterbox voice is always on. Tap **አዳምጥ** under a reply to hear it, or tick **መልሶችን በድምፅ አንብብ** to hear every reply.
+The Chatterbox voice is always on. The first time, the chat opens before the voice has finished installing: the screen
+shows how far it is, and the voice turns on by itself. If the connection drops, it tries again and carries on. Tap **አዳምጥ** under a reply to hear it, or tick **መልሶችን በድምፅ አንብብ** to hear every reply.
 The microphone stays off.
 
 ## First time
@@ -61,7 +62,7 @@ To stop it, press Control and C in the Terminal window. To get the newest code, 
 | `git: command not found`, or a window about developer tools | Accept the installation, then paste the commands again |
 | `Memory is short` | It still starts. Close other apps and browser tabs, then start it again |
 | `The speech is ready. Tap the button again` | The browser blocks sound that starts late. Tap the button once more |
-| `the voice could not be installed` | Run `bash run.sh` again. If it still stops, send us the lines above that message |
+| `The voice could not be installed` | The chat still works. Run `bash run.sh` again later. If it still fails, send us the lines above that message |
 | No **አዳምጥ** button | You have an older copy, or an Intel Mac. Run `git pull`, then `bash run.sh` |
 | `Gemma is already running` | Close the other Terminal window that runs it. If there is none, run `pkill llama-server` |
 | `llama.cpp does not start on this computer` | Send us the message that the command it names prints |

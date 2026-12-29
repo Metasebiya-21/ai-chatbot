@@ -76,3 +76,24 @@ _SECRET = re.compile(r"\+?\d(?:[\s-]?\d){3,}")
 def mask(text: str) -> str:
     """Hide PINs, phone and account numbers (any run of four or more digits) before anything is logged."""
     return _SECRET.sub("••••", text)
+
+
+# English words written in Amharic or Latin letters, as people mix them -> the words the router and the rules know.
+_MIXED = [(re.compile(p, re.I), to) for p, to in (
+    (r"\s*(?<![a-z])(?:birr?|etb)(?![a-z])", " ብር"),
+    (r"(?<!\S)(?:ትራንስፈር|ትራንስፐር|ሴንድ|transfer|send)\s+(?:አድርግ|አርግ)", "አስተላልፍ"),
+    (r"(?<!\S)(?:ቼክ|check)\s+(?:አድርግልኝ|አርግልኝ|አድርጊልኝ|አድርጉልኝ|አድርግ|አርግ)", "አሳየኝ"),
+    (r"(?<!\S)አካውንቴን\s+(?=አሳየ|አሳይ|ማየት|ልይ)", "ሂሳቤን "),  # the router's data has አካውንቴን mostly in requests to freeze it
+    (r"(?<!\S)(?:ብሎክ|block)\s+(?:አድርግ|አርግ)", "አግድ"),
+)]
+# "ለአበበ" is often written as it is said, "ላበበ". Only known names are taken apart: ላቀው is a name of its own.
+_NAMES = frozenset(fold(
+    "አበበ አበበች አበራ አልማዝ አስቴር አለሙ አለማየሁ አለም አለምነሽ አማኑኤል አሸናፊ አንተነህ አቤል አብርሃም አብዱ አህመድ አሊ አሚና አደም "
+    "አዳም አዲሱ አዱኛ አዜብ አያሌው አየለች አይዳ አስፋው አሰፋ አስራት አስቻለው አስማማው አበባው አበባ አክሊሉ አንዱአለም አትንኩት አያና").split())
+
+
+def usual_words(text: str) -> str:
+    """The message with mixed-in English words, and names joined to ለ, written the usual way."""
+    for pattern, usual in _MIXED:
+        text = pattern.sub(usual, text)
+    return re.sub(r"(?<!\S)ላ(\w+)", lambda m: f"ለአ{m[1]}" if fold("አ" + m[1]) in _NAMES else m[0], text)

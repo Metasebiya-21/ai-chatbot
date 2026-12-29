@@ -90,3 +90,23 @@ def test_speak_without_a_model():
     s = login(c)
     reply = c.post("/api/ask", json={"session_id": s, "text": "ሰላም"}).json()
     assert c.get("/api/speak", params={"session_id": s, "reply_id": reply["reply_id"]}).status_code == 503
+
+
+def test_the_chat_starts_while_the_voice_is_still_installing(tmp_path, monkeypatch):
+    import time
+    from bank_assistant.api.app import LateVoice
+    ready, status = tmp_path / "ready", tmp_path / "status"
+    status.write_text("42%")
+    real = time.sleep
+    monkeypatch.setattr(time, "sleep", lambda _: real(0.01))
+    late = LateVoice(ready, status, Voice)
+    c = client(voice=late)
+    info = c.get("/api/demo").json()
+    assert info["voice"] is False and "42%" in info["voice_note"]
+    ready.touch()
+    for _ in range(200):
+        if not late.waiting:
+            break
+        real(0.01)
+    info = c.get("/api/demo").json()
+    assert info["voice"] is True and info["voice_note"] == ""

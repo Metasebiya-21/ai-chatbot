@@ -53,7 +53,7 @@ def sha256(path: Path) -> str:
     return found.hexdigest()
 
 
-def curl(url: str, into: Path, first: int, last: int | None) -> None:
+def curl(url: str, into: Path, first: int, last: int | None, quiet: bool = False) -> None:
     """Add bytes first..last of url to the end of a file, going on from what arrived when the connection drops."""
     start = into.stat().st_size if into.exists() else 0
     for attempt in range(6):
@@ -64,7 +64,7 @@ def curl(url: str, into: Path, first: int, last: int | None) -> None:
         with open(into, "ab") as f:
             if last is None:
                 f.truncate(0)
-            code = subprocess.run(["curl", "-fL", "--progress-bar", "--speed-limit", "1000", "--speed-time", "60",
+            code = subprocess.run(["curl", "-fL", *(["-sS"] if quiet else ["--progress-bar"]), "--speed-limit", "1000", "--speed-time", "60",
                                    *wanted, url], stdout=f).returncode
         if code == 0 and (last is None or into.stat().st_size - start == last - first + 1):
             return
@@ -117,9 +117,9 @@ def get_model(folder: Path) -> None:
     part.rename(model)
 
 
-def get_voice(folder: Path) -> None:
+def get_voice(folder: Path, quiet: bool = False) -> None:
     missing = [f for f in VOICE_FILES if not (folder / f[0] / f[2]).exists()]
-    if missing:
+    if missing and not quiet:
         print(f"Downloading the voice: {sum(f[3] for f in missing) / 1e9:.1f} GB, once only", flush=True)
     for name, address, path, size, digest in missing:
         ready = folder / name / path
@@ -127,7 +127,7 @@ def get_voice(folder: Path) -> None:
         part.parent.mkdir(parents=True, exist_ok=True)
         have = part.stat().st_size if part.exists() else 0
         if have < size:
-            curl(address + path, part, have, size - 1)
+            curl(address + path, part, have, size - 1, quiet)
         if sha256(part) != digest:
             part.unlink()
             sys.exit(f"The download of {path} is damaged. Please run the same command again.")

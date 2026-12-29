@@ -66,6 +66,10 @@ if [ "$free" -lt 9500 ]; then echo "Memory is short: Gemma and the voice togethe
 needed=1000
 [ -f "$P/app/brain/gemma-amharic.gguf" ] || needed=$((needed + 3000))
 [ -f "$P/voice-base/t3_mtl23ls_v3.safetensors" ] || needed=$((needed + 5000))
+for part in "$P/gemma.part" "$P"/voice/*/*.part "$P"/voice-base/*; do  # what has already arrived needs no more space
+  if [ -f "$part" ]; then needed=$((needed - $(wc -c < "$part") / 1048576)); fi
+done
+[ "$needed" -ge 1000 ] || needed=1000
 [ "$disk" -ge "$needed" ] || stop "$((needed / 1000)) GB of free disk space is needed. Free some space and run this again."
 
 # ---------- programs and model ----------
@@ -82,12 +86,12 @@ fi
 if [ "$(uname -s)" = Darwin ] && [ "$(.venv/bin/python -c 'import platform; print(platform.machine())')" != arm64 ]; then
   echo "This Mac has an Intel processor, or Terminal runs in Intel mode. The voice needs an Apple chip, so replies are not read aloud here."
 else
-  if ! ls -d .venv/lib/python*/site-packages/chatterbox >/dev/null 2>&1; then
-    echo "Installing the programs the voice needs, once only"
-    uv pip install -q -e ".[voice]" || stop "the voice could not be installed. Please send us the lines above."
-  fi
-  .venv/bin/python scripts/get_gemma.py "$P" voice
   export ASSISTANT_VOICE_DIR="$P/voice" ASSISTANT_VOICE_BASE_DIR="$P/voice-base"
+  # The last file to arrive is here and the programs are too: installed by an earlier version of this script.
+  if [ -f "$P/voice-base/t3_mtl23ls_v3.safetensors" ] && .venv/bin/python -c 'import importlib.util as u, sys; sys.exit(not all(u.find_spec(m) for m in ("chatterbox", "torch", "perth", "peft", "soundfile")))'; then touch "$P/voice-ready"; fi
+  if [ ! -f "$P/voice-ready" ]; then
+    export ASSISTANT_VOICE_READY="$P/voice-ready" ASSISTANT_VOICE_STATUS="$P/voice-status"
+  fi
   export HF_HUB_OFFLINE=1  # everything is here already, so the voice asks no outside service for anything
 fi
 
@@ -103,17 +107,23 @@ busy() { .venv/bin/python -c "import socket, sys; s = socket.socket(); sys.exit(
 if busy 8766; then stop "Gemma is already running, so the assistant is probably open in another window. Close that one first."; fi
 port=8000; while busy "$port"; do port=$((port + 1)); done
 export ASSISTANT_GEMMA_DIR="$P/app" ASSISTANT_ADVICE_FILE="$P/advice.py" ASSISTANT_DOCUMENTS="$P/documents.json"
-echo "Starting Gemma${ASSISTANT_VOICE_DIR:+ and the voice}. This can take a few minutes the first time."
+both="${ASSISTANT_VOICE_DIR:+ and the voice}"; [ -z "${ASSISTANT_VOICE_READY:-}" ] || both=""
+echo "Starting Gemma$both. This can take a few minutes the first time."
 (
   for _ in $(seq 900); do
     if curl -s --noproxy '*' -o /dev/null "http://localhost:$port/api/demo"; then
       echo; echo "Ready: http://localhost:$port    To stop it, press Control and C in this window."
       echo "The first question is slow, because Gemma first reads the list of answers."
-      [ -z "${ASSISTANT_VOICE_DIR:-}" ] || echo "Tap the button under a reply to hear it. The voice needs about a minute or more for each reply."
+      [ -z "${ASSISTANT_VOICE_DIR:-}" ] || [ -n "${ASSISTANT_VOICE_READY:-}" ] || echo "Tap the button under a reply to hear it. The voice needs about a minute or more for each reply."
       if [ "$(uname -s)" = Darwin ]; then open "http://localhost:$port"; fi
       break
     fi
     sleep 1
   done
 ) &
+if [ -n "${ASSISTANT_VOICE_READY:-}" ]; then
+  # The chat does not wait for the voice. $$ becomes the assistant on the next line, and the download stops when it stops.
+  echo "The voice is still installing (about 3.5 GB, once only). You can use the chat meanwhile; the voice turns on by itself."
+  .venv/bin/python scripts/get_voice.py "$P" $$ &
+fi
 exec .venv/bin/uvicorn bank_assistant.api.app:app --port "$port" --log-level warning
