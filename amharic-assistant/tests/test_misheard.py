@@ -121,3 +121,10 @@ def test_a_worry_about_money_is_no_request(text):
 def test_a_real_request_about_a_loan_still_is_one(text):
     trace = Chat()(text).trace
     assert not any(s.get("found") == "a worry, not a request" for s in trace)
+
+
+@pytest.mark.parametrize("text, asked", [("የእህቴን ሰርግ በገንዘብ ልርዳ ወይስ ለራሴ ላስቀምጥ", False), ("አባክ ለትዕግስት ሰባት መቶ ሃምሳ ብር አስላ", True), (UNCLEAR, True)])
+def test_a_complete_sentence_is_not_checked_for_damage(text, asked):
+    model = Guesses(None, 0.0)
+    Chat(talker=model, reader=model)(text)
+    assert bool(model.asked) is asked

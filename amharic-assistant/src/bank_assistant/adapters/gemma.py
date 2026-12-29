@@ -178,7 +178,13 @@ class GemmaTalker:
             said["text"] = talk.history[-1]["content"] = WHICH_WAY
             said["why"] = "assumed another bank"
         card = said["card"] and Card(said["card"]["service"], tuple((k, v) for k, v in said["card"]["rows"]))
+        if card and card.service == AIRTIME:  # "50 ብር", as on every other card, also when the customer said it in words
+            card = Card(card.service, tuple((k, self._in_digits(v)) for k, v in card.rows))
         return Talked(said["text"], card or None, said["why"])
+
+    def _in_digits(self, value: str) -> str:
+        amounts = [n for n, _ in self._chat.money.amounts(value)] if value.endswith("ብር") else []
+        return f"{amounts[0]:,} ብር" if len(amounts) == 1 and amounts[0] else value
 
     def _own_airtime(self, talk, text: str) -> Talked | None:
         """Airtime for the customer's own phone, written by code. The model sees it later like a turn of its own."""

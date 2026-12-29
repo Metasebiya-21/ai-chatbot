@@ -321,6 +321,7 @@ titles are offered to tap.
 document is quoted, plain Gemma gets only the question and that document, and either answers or says that the answer is
 not there. Then the customer is told so and can still open the document. Gemma's wording is never shown. With the check
 on, a message that a bank document is near never gets the model's own words either.
+A worry about money that no document answers goes on to the approved advice; a question about the bank ends with "not found".
 
 Testers can also switch this check and grader A on the screen while the demo runs, grader A separately for bank answers
 and for money advice.

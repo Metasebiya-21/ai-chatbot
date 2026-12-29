@@ -371,7 +371,7 @@ def test_the_server_says_when_the_model_has_read_its_instructions():
 
 @pytest.mark.parametrize("on, holds, kind", [(None, None, K.ANSWER), (False, None, K.ANSWER), (True, True, K.ANSWER), (True, False, K.UNSURE)])
 def test_answer_or_say_not_found(on, holds, kind):
-    model, grader = StandIn(), Grader("atm-limit", None, grades=False)
+    model, grader = StandIn(), Grader("atm-limit", None, grades=False, service=True)
     grader.holds = holds
     chat = Chat(talker=model, adviser=Advice(FOUND), grader=grader)
     chat.session.check_answer = on
@@ -464,3 +464,14 @@ def test_an_advice_file_that_takes_the_nli_model_uses_it_itself():
     assert made._graded.grade_b("", {}, "") == "its own"
     SwitchedAdvice.made_by(make, None, None, True, True)
     assert seen["entail"] is None
+
+
+@pytest.mark.parametrize("about_bank, kind", [(True, K.UNSURE), (False, K.CHAT)])
+def test_a_worry_that_no_document_answers_goes_on_to_the_advice(about_bank, kind):
+    model, adviser, grader = StandIn(), Advice(FOUND), Grader("atm-limit", None, grades=False)
+    grader.holds, grader.about_service = False, lambda question: about_bank
+    chat = Chat(talker=model, adviser=adviser, grader=grader)
+    chat.session.check_answer = True
+    reply = chat("ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?")
+    assert reply.kind is kind and not model.heard  # never the model's own words
+    assert bool(adviser.asked) is not about_bank

@@ -23,6 +23,7 @@ MAX_CHARS = 500
 ROUTE_CONFIDENCE = 0.6  # below this the assistant asks instead of acting
 GUESS_CONFIDENCE = 0.7  # the same for the chat model's guess at a message the router could not place
 SHORT = 8  # words. A longer message that the router calls something else is a story or a question, not a cut-off request
+COMPLETE = 6  # words. From here on, a message without an amount or an order is taken as it is: cut-off requests are shorter
 ANSWER_SCORE = 0.25     # best document must cover this much of the question
 CHOICE_SCORE = 0.1      # below this the documents are not even worth offering
 ANSWER_MARGIN = 0.85    # and the runner-up must score below this share of it
@@ -199,6 +200,12 @@ class Assistant:
         if was_open and any(s.get("follow_up") == "an answer for the open request" for s in trace.steps):
             return self._talk(session, text, ruled, trace, open_request=True)
         if any(s.get("found") == "not in the document" for s in trace.steps):
+            # A worry about money can bring up a page of the app that has no answer to it. The approved advice may have one.
+            # A question about the bank ends here: neither general advice nor the model's own words replace the bank's answer.
+            if (self._adviser and not talking and not self._about_service(text, trace)
+                    and (advice := self._advice(session, text, trace)) and advice.kind is ReplyKind.CHAT):
+                session.last_route, session.offered = None, ()
+                return advice
             return ruled
         if ruled.kind is ReplyKind.UNSURE and (recalled := self._recall(session, text, trace, (memory.SAME_WORD,))):
             return recalled  # no document answers it, but the customer said something about it before
@@ -364,7 +371,8 @@ class Assistant:
             route, sure, d["found"] = Route.BILL, True, "airtime"
         elif self._reader and MY_NAME.fullmatch(text):
             route, sure, d["found"] = Route.GREETING, True, "a name"
-        unclear = not sure or route is Route.OTHER and len(tokens(text)) <= SHORT
+        unclear = ((not sure or route is Route.OTHER and len(tokens(text)) <= SHORT)
+                   and (len(tokens(text)) < COMPLETE or _orders(text)))
         if (self._reader and unclear and not any(p.search(text) for p in (DONE, TOLD, ASKS)) and not self._model_asked(session)
                 and (guess := self._guess(text, trace))):
             route, sure = guess, True
