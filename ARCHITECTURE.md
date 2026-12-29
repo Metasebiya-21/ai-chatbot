@@ -8,23 +8,212 @@ which models it uses. For commands and rules see [CLAUDE.md](CLAUDE.md). The sep
 
 ```mermaid
 flowchart LR
-    V([Voice]) --> STT["Speech to text<br/>Addis Scribe or Hohe"]
-    STT --> T[Text]
-    K([Typing]) --> T
-    T --> G["Guard<br/>rules"]
-    G --> R["Router<br/>small classifier"]
-    R -->|balance| B["Balance path<br/>rules + bank API"]
-    R -->|question or unsure| Q["Question path<br/>BM25 search"]
-    R -->|transfer, card,<br/>bill, spending| N["Not available yet"]
-    B --> P[Reply text]
-    Q --> P
-    N --> P
-    P --> S["Numbers to words<br/>rules"]
-    S --> TTS["Text to speech<br/>Chatterbox Amharic"]
-    TTS --> O([Voice])
+    SCREEN["Screen<br/>microphone, text box,<br/>read aloud"]
+    subgraph HOST["One machine: no customer text or audio goes to an outside service"]
+        STT["Speech to text<br/>Addis Scribe"]
+        GUARD["Guard<br/>stops typed PINs,<br/>empty or long text"]
+        MEMORY["Memory<br/>Gemma rewrites<br/>short follow-ups"]
+        ROUTER["Router<br/>small classifier"]
+        subgraph PATHS["One of these answers"]
+            FIXED["Fixed replies<br/>lost card, spending, possible fraud,<br/>refusals, bank staff"]
+            TASK["Transfers and bills<br/>state graph, ends in a card,<br/>sends nothing"]
+            BALANCE["Balance<br/>plain code"]
+            QUESTION["Bank question<br/>quotes a document<br/>(grader A, off)"]
+            ADVICE["Money advice<br/>words one entry<br/>(grader B, on)"]
+            CHAT["Chat<br/>greetings and the rest"]
+        end
+        BANK[("Bank accounts<br/>made-up data")]
+        DOCS[("Bank documents")]
+        ENTRIES[("Advice entries")]
+        GEMMA["Gemma<br/>run by llama.cpp"]
+        REPLY["Reply<br/>text, card,<br/>accounts, source"]
+        TTS["Text to speech<br/>numbers to words,<br/>then Chatterbox"]
+        AUDIT[("Audit log<br/>digits masked")]
+    end
+    PAY["Not built: confirm, then PIN or biometrics,<br/>then the bank's transfer and card services"]
+
+    SCREEN -->|recording| STT
+    STT -->|text heard| SCREEN
+    SCREEN -->|message| GUARD
+    GUARD --> MEMORY --> ROUTER
+    MEMORY -->|open transfer or bill| TASK
+    ROUTER --> PATHS
+    TASK <-->|checks amount| BANK
+    BALANCE <--> BANK
+    QUESTION <-->|word search| DOCS
+    ADVICE <--> ENTRIES
+    TASK <-->|reads names| GEMMA
+    QUESTION <-->|picks by meaning| GEMMA
+    ADVICE <-->|picks, words, grades| GEMMA
+    CHAT <--> GEMMA
+    PATHS --> REPLY
+    REPLY -->|text| SCREEN
+    REPLY --> TTS -->|sound| SCREEN
+    REPLY --> AUDIT
+    TASK -.-> PAY
+
+    classDef model fill:#1240e0,stroke:#1240e0,color:#ffffff
+    classDef planned stroke-dasharray: 6 5
+    class STT,TTS,GEMMA model
+    class PAY planned
 ```
 
+This is the assistant as `amharic-assistant/run.sh` starts it. Blue boxes are AI models. The language model in every
+drawing here is Gemma version 6. Hohe can take Addis Scribe's place. Without the models, the rules, word search and fixed
+replies still work as a typed chat.
+
 Speech is only a way in and a way out. The middle works on text, so typed and spoken requests take the same path.
+
+## Sequences
+
+Solid arrows are requests and dashed arrows are answers.
+
+### Balance, asked by voice
+
+Typed requests start at “same text”. The balance never comes from a model: the bank’s data fills a fixed Amharic
+sentence. Audio of a balance is never stored.
+
+```mermaid
+sequenceDiagram
+    participant P0 as Customer
+    participant P1 as Screen
+    participant P2 as Assistant<br/>server and rules
+    participant P3 as Addis Scribe<br/>speech to text
+    participant P4 as Bank accounts<br/>made-up data
+    participant P5 as Chatterbox<br/>text to speech
+    P0->>P1: taps microphone, speaks
+    Note over P1: stops after 1.5 seconds<br/>of quiet
+    P1->>P2: recording
+    P2->>P3: recording
+    P3-->>P2: Amharic text
+    P2-->>P1: text heard
+    P1->>P2: same text
+    Note over P2: guard: no PIN found<br/>router: balance, 0.6 or more
+    P2->>P4: this customer’s accounts
+    P4-->>P2: accounts and balances
+    Note over P2: fills the fixed sentence<br/>writes the audit line
+    P2-->>P1: reply and its id
+    P1-->>P0: shows the balance
+    opt The customer taps listen, or read aloud is ticked
+        P1->>P2: reply id
+        P2->>P5: the reply, with every number written in words
+        P5-->>P2: sound
+        P2-->>P1: sound
+        P1-->>P0: speaks the reply
+    end
+```
+
+### Question about the bank
+
+A document is quoted only when two searches agree on it. A question about the bank is never answered from Gemma’s own
+knowledge. Grader A is off by default; testers can turn it on from the screen.
+
+```mermaid
+sequenceDiagram
+    participant P0 as Screen
+    participant P1 as Assistant<br/>server and rules
+    participant P2 as Bank documents<br/>word search
+    participant P3 as Plain Gemma<br/>add-on off
+    P0->>P1: question
+    Note over P1: guard: no PIN found
+    opt Short follow-up, such as “and the fee?”
+        P1->>P3: rewrite it, using the chat so far
+        P3-->>P1: the full question
+    end
+    Note over P1: router: a question,<br/>or not sure
+    P1->>P2: search by words
+    P2-->>P1: best 3 documents
+    P1->>P3: which titles are closest in meaning?
+    P3-->>P1: its best 2 titles
+    opt Grader A is on
+        P1->>P3: does the first document answer it?
+        P3-->>P1: fits only from 0.65 up
+    end
+    alt Gemma’s first title is also in the best 3 (and fits, if grader A is on)
+        Note over P1: quotes the document
+        P1-->>P0: answer and its source
+    else The two searches do not agree
+        P1->>P3: is it about the bank’s services?
+        P3-->>P1: yes, or no
+        P1-->>P0: yes: titles to tap,<br/>or “no answer”
+        Note over P1: no: money advice may<br/>answer, then chat
+    end
+```
+
+### Money advice, with grader B
+
+Used when the rules have no sure answer and the question is not about the bank’s services. Entries on fraud, cards and
+PINs skip the wording step and are shown word for word. Drawn with grader A off, as by default.
+
+```mermaid
+sequenceDiagram
+    participant P0 as Screen
+    participant P1 as Assistant<br/>server and rules
+    participant P2 as Advice entries<br/>drafts
+    participant P3 as Plain Gemma<br/>add-on off
+    participant P4 as Gemma<br/>add-on on
+    P0->>P1: “I can’t save money”
+    Note over P1: rules: no sure answer
+    P1->>P3: is this about money advice?
+    P3-->>P1: yes
+    P1->>P3: which entries are closest?
+    P3-->>P1: up to 3 entries
+    P1->>P2: closest entry
+    P2-->>P1: entry text
+    P1->>P4: word this entry for the customer, and add nothing
+    P4-->>P1: wording
+    Note over P1: grader B, part 1:<br/>no new numbers, by code
+    P1->>P3: grader B, part 2:<br/>does it stay within the entry?
+    P3-->>P1: score
+    alt Grader B passes
+        P1-->>P0: Gemma’s wording,<br/>marked as a draft
+    else Grader B fails
+        P1-->>P0: the entry itself,<br/>marked as a draft
+    end
+```
+
+### Transfer request
+
+Bills work the same way. The code owns the open request and writes every question; Gemma only reads names, and is not
+asked when the code can read the whole answer. A balance or bank question half way is answered, and the transfer waits.
+The last block is planned, not running today.
+
+```mermaid
+sequenceDiagram
+    participant P0 as Customer
+    participant P1 as Screen
+    participant P2 as Assistant<br/>server and rules
+    participant P3 as Bank accounts<br/>made-up data
+    participant P4 as Plain Gemma<br/>add-on off
+    loop For each message, until the card is complete
+        P0->>P1: “send 500 birr to Abebe”
+        P1->>P2: message
+        Note over P2: guard, then the open<br/>transfer or the router
+        Note over P2: code reads amounts,<br/>numbers and the way
+        P2->>P4: which names are in this message?
+        P4-->>P2: recipient, bank or wallet
+        P2->>P3: accounts
+        P3-->>P2: balances
+        Note over P2: is the amount covered?<br/>what is still missing?
+        alt A detail is missing
+            P2-->>P1: the next question
+            P1-->>P0: “which way?”
+        else Every detail is known
+            P2-->>P1: card, and “nothing was sent”
+            P1-->>P0: card with a cancel button
+        end
+    end
+    P0->>P1: “yes”
+    P1->>P2: message
+    P2-->>P1: closed, nothing was sent
+    opt Not built: confirm and pay
+        P0->>P1: confirms, then enters PIN<br/>or biometrics in the app
+        P1->>P2: approval, never the PIN
+        P2->>P3: transfer, one key for each<br/>card, so two taps pay once
+        P3-->>P2: result
+        P2-->>P1: result
+    end
+```
 
 ## Models
 
