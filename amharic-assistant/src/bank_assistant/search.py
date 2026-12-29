@@ -56,6 +56,7 @@ class Bm25Retriever:
         self._len = [sum(tf.values()) for tf in self._tf]
         self._mean = sum(self._len) / max(1, len(self._len))
         self._df = Counter(t for tf in self._tf for t in tf)
+        self.words = {t for t in self._df if t[0] != "#"}
 
     def _idf(self, term: str) -> float:
         n = self._df[term]

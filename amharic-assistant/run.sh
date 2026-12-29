@@ -136,9 +136,8 @@ both="${ASSISTANT_VOICE_DIR:+ and the voice}"; [ -z "${ASSISTANT_VOICE_READY:-}"
 echo "Starting Gemma$both. This can take a few minutes the first time."
 (
   for _ in $(seq 900); do
-    if curl -s --noproxy '*' -o /dev/null "http://localhost:$port/api/demo"; then
+    if curl -s --noproxy '*' "http://localhost:$port/api/demo" | grep -q '"ready":true'; then
       echo; echo "Ready: http://localhost:$port    To stop it, press Control and C in this window."
-      echo "The first question is slow, because Gemma first reads the list of answers."
       [ -z "${ASSISTANT_VOICE_DIR:-}" ] || [ -n "${ASSISTANT_VOICE_READY:-}" ] || echo "Tap the button under a reply to hear it. Fixed replies play at once; new words, such as a balance, take about a minute."
       if [ "$(uname -s)" = Darwin ]; then open "http://localhost:$port"; fi
       break

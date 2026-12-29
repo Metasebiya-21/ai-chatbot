@@ -47,8 +47,8 @@ To stop it, press Control and C in the Terminal window. To get the newest code, 
 
 ## What to expect
 
-- The first question after a start is slow, because Gemma reads the whole list of answers first. On our 4-core test
-  computer it took 20 to 30 seconds. After that a bank question took 1 to 6 seconds and money advice 10 to 30. Your Mac
+- After a start, Gemma first reads its instructions and the whole list of answers. "Ready" appears when that is done, after
+  about a minute on our 4-core test computer. After that a bank question took 1 to 6 seconds and money advice 10 to 30. Your Mac
   may be faster or slower.
 - Fixed replies and the bank's answers are recorded in advance and play at once. Balances, names and what Gemma writes are
   made fresh.
@@ -57,7 +57,7 @@ To stop it, press Control and C in the Terminal window. To get the newest code, 
   heard plays again at once.
 - The voice does not hold doubled consonants here, because that needs a different speech recognition model (Hohe), which is too large here.
 - Balances answer at once. They do not use Gemma.
-- The two **Testers: grader A** switches above the text box turn that check on and off. See [CLAUDE.md](../CLAUDE.md).
+- The **Testers** switches above the text box turn grader A and the "Answer or say not found" check on and off. See [CLAUDE.md](../CLAUDE.md).
 
 ## If something goes wrong
 

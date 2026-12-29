@@ -68,6 +68,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_GEMMA_DIR` | Folder holding the chat model's `brain` package. Needs `llama-server` on PATH. The model is private: never commit it, its instructions or its test questions |
 | `ASSISTANT_ADVICE_FILE` | Python file with the advice entries and the two graders: `make(complete, judge)` and `Advice(complete, judge, entries)`. Only used together with the chat model |
 | `ASSISTANT_GRADER_A`, `ASSISTANT_GRADER_B` | `on` or `off`. **By default A is off and B is on** (decided for the demo). Keep the code of both. Testers can switch A on the screen, separately for bank answers and advice; the choice goes with each `/api/ask` as `grade_documents` and `grade_advice` |
+| `ASSISTANT_CHECK_ANSWER` | `on` or `off` (default). "Answer or say not found": before a document is quoted, plain Gemma gets only its text and either answers or says that the answer is not there. Then the customer is told so. Gemma's wording is never shown. Testers can switch it on the screen (`check_answer`) |
 | `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
 
@@ -99,7 +100,7 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
 
 1. **Memory** (`_meant`, `resolve`): a short follow-up is rewritten with what it refers to ("ክፍያውስ?" after an overdraft
    question becomes a question about the overdraft fee), then routed like any other message. A rewrite that brings in a
-   new word is thrown away. A question about the chat itself ("do you remember my name?") goes to `recall`. The model
+   new word is thrown away. A question about the chat itself ("do you remember my name?") goes to `recall` (`memory.py`). The model
    sees about five turns; of older ones it keeps a note of the customer's words. Refused turns (PINs), balances and
    account numbers are never remembered. Memory lasts for one session.
 2. **Open task** (`flows.py`, `_continue_task`): transfers and bills are a small state graph. The task holds the details
@@ -154,6 +155,7 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 |---|---|
 | `assistant.py` | The order of decisions. Start here |
 | `ports.py` | A Protocol for each replaceable part. To swap a model or the bank API, write an adapter and wire it in `build.py` (speech and voice: `api/app.py`) |
+| `memory.py` | Whether a message asks about something said earlier in the chat |
 | `models.py` | Data shared by every part: `Route`, `ReplyKind`, `Reply`, `Session`, `Trace` |
 | `flows.py` | The transfer and bill graph: steps, next question, what a changed detail clears |
 | `scams.py` | Which stories get the scam warning |

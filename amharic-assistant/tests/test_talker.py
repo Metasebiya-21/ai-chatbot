@@ -22,8 +22,12 @@ class StandIn:
     def resolve(self, session_id, text):
         return getattr(self, "meant", {}).get(text, text)
 
-    def recall(self, session_id, text):
-        return None
+    def told(self, session_id):
+        return [text for text, _ in getattr(self, "kept", [])]
+
+    def recall(self, session_id, text, sure=True):
+        self.asked = getattr(self, "asked", []) + [(text, sure)]
+        return getattr(self, "recalls", {}).get(text)
 
     def talk(self, session_id, text, accounts):
         self.heard.append((text, [str(a.available) for a in accounts]))
@@ -127,6 +131,11 @@ class Grader:
 
     def __init__(self, doc_id, fit, grades=True, service=False):
         self.doc_id, self.fit, self.grades, self.service = doc_id, fit, grades, service
+        self.checks_answer, self.holds = False, None
+
+    def answers(self, question, document):
+        assert self.holds is not None, "the check was asked although it is off"
+        return self.holds
 
     def __call__(self, documents):
         self.by_id = {d.doc_id: d for d in documents}
@@ -302,17 +311,18 @@ def test_the_screen_gets_the_switches_and_sends_them_with_the_message():
         start = replies.START
 
         def handle(self, session, text):
-            seen.append((session.grade_documents, session.grade_advice))
+            seen.append((session.grade_documents, session.grade_advice, session.check_answer))
             return Reply(K.CHAT, "ሰላም")
 
     bank = DemoBank(DATA / "demo_bank.json")
-    client = TestClient(create_app(Watching(), bank, None, grader_a={"documents": False, "advice": False}))
+    client = TestClient(create_app(Watching(), bank, None, grader_a={"documents": False, "advice": False}, check_answer=False))
     demo = client.get("/api/demo").json()
     assert demo["grader_a"] == {"documents": False, "advice": False}
     body = {"session_id": client.post("/api/session", json={"customer_id": demo["customers"][0]["id"]}).json()["session_id"], "text": "ሰላም"}
-    client.post("/api/ask", json={**body, "grade_documents": True, "grade_advice": False})
+    client.post("/api/ask", json={**body, "grade_documents": True, "grade_advice": False, "check_answer": True})
     client.post("/api/ask", json=body)
-    assert seen == [(True, False), (None, None)]
+    assert demo["check_answer"] is False
+    assert seen == [(True, False, True), (None, None, None)]
 
 
 def test_a_fixed_reply_does_not_wait_while_the_model_is_busy():
@@ -327,3 +337,90 @@ def test_a_fixed_reply_does_not_wait_while_the_model_is_busy():
         done.start()
         done.join(2)
         assert not done.is_alive() and len(model._talks["s"].history) == 2
+
+
+@pytest.mark.parametrize("text, own", [("ለራሴ የ50 ብር ካርድ ሙላልኝ", True), ("የሃምሳ ብር ካርድ ለኔ ሙላልኝ", True), ("ለአበበ የ50 ብር ካርድ ሙላልኝ", False),
+                                       ("ለራሴ 50 ብር ላክ", False), ("ካርድ ሙላልኝ", False)])
+def test_airtime_for_myself_is_not_asked_for_whom(text, own):
+    from bank_assistant.adapters.gemma import OWN_AIRTIME
+    assert bool(OWN_AIRTIME.search(text)) is own
+
+
+def test_the_server_says_when_the_model_has_read_its_instructions():
+    import threading
+    import time
+    from fastapi.testclient import TestClient
+    from bank_assistant.adapters.demo_bank import DemoBank
+    from bank_assistant.api.app import create_app
+    bank, go = DemoBank(DATA / "demo_bank.json"), threading.Event()
+
+    def broken():
+        raise OSError
+
+    with TestClient(create_app(Chat().assistant, bank, None, warm_up=[broken, go.wait])) as client:
+        info = client.get("/api/demo").json()
+        assert not info["ready"] and "still starting" in info["late_note"]
+        go.set()
+        for _ in range(100):
+            if client.get("/api/demo").json()["ready"]:
+                break
+            time.sleep(0.02)
+        info = client.get("/api/demo").json()
+        assert info["ready"] and info["late_note"] == ""
+
+
+@pytest.mark.parametrize("on, holds, kind", [(None, None, K.ANSWER), (False, None, K.ANSWER), (True, True, K.ANSWER), (True, False, K.UNSURE)])
+def test_answer_or_say_not_found(on, holds, kind):
+    model, grader = StandIn(), Grader("atm-limit", None, grades=False)
+    grader.holds = holds
+    chat = Chat(talker=model, adviser=Advice(FOUND), grader=grader)
+    chat.session.check_answer = on
+    reply = chat("ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?")
+    assert reply.kind is kind and not model.heard
+    if kind is K.UNSURE:
+        assert reply.text == replies.NO_ANSWER and reply.source is None
+        assert chat(reply.options[0].say).kind is K.ANSWER  # the document is still one tap away
+
+
+@pytest.mark.parametrize("said, holds", [("ይህን መረጃ አላገኘሁም።", False), ("ይህንን መረጃ አላገኘሁም።", False), ("ይህን መረጃ ማግኘት አልቻልኩም።", False),
+                                         ("በዚህ ጽሑፍ አልተጠቀሰም።", False), ("በቀን 10,000 ብር ማውጣት ይችላሉ።", True)])
+def test_a_refusal_in_other_words_is_still_a_refusal(said, holds):
+    from types import SimpleNamespace
+    from bank_assistant.adapters.gemma import GradedDocuments
+    grader = GradedDocuments.__new__(GradedDocuments)
+    grader._complete = lambda messages, tokens, scale: said
+    assert grader.answers("ጥያቄ", SimpleNamespace(text="ጽሑፍ")) is holds
+
+
+@pytest.mark.parametrize("told, asked, sure", [
+    ("መኪናዬ ሰማያዊ ናት", "የመኪናዬ ቀለም ምን ነበር?", False),
+    ("ዕቁባችን እሁድ ነው የሚሰበሰበው", "ዕቁቡ በየትኛው ቀን ነው?", False),
+    ("ቪትዝ ልገዛ ነው", "ምን ዓይነት መኪና ልገዛ ነበር ያልኩት?", True),
+])
+def test_a_question_about_the_chat_goes_to_memory(told, asked, sure):
+    model = StandIn()
+    model.recalls = {asked: "ነግረውኛል።"}
+    chat = Chat(talker=model)
+    chat(told)
+    model.kept = [(told, "እሺ።")]
+    assert chat(asked).text == "ነግረውኛል።"
+    assert model.asked[-1] == (asked, sure)
+
+
+@pytest.mark.parametrize("asked", ["ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?", "ለግል ብድር ወለዱ ስንት ነው?"])
+def test_a_bank_question_does_not_go_to_memory(asked):
+    model = StandIn()
+    chat = Chat(talker=model)
+    chat("ሰላም")
+    model.kept = [("ትናንት ከኤቲኤም 500 ብር አወጣሁ", "እሺ።"), ("የግል ብድር አለኝ", "እሺ።")]
+    chat(asked)
+    assert not getattr(model, "asked", [])
+
+
+def test_what_the_chat_does_not_hold_goes_the_usual_way():
+    model = StandIn(Talked("ሌላ መልስ"))
+    chat = Chat(talker=model)
+    chat("ሰላም")
+    model.kept = [("መኪናዬ ሰማያዊ ናት", "እሺ።")]
+    reply = chat("የመኪናዬ ታርጋ ስንት ነው?")
+    assert model.asked and reply.text != ""
