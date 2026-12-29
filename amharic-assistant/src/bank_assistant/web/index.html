@@ -50,6 +50,7 @@ form button{flex:none;width:50px;height:50px;border-radius:50%;border:0;backgrou
 form button:disabled{opacity:.45;cursor:default}
 form svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 #mic{background:var(--field);color:var(--ink)}#mic[aria-pressed=true]{background:var(--alert);color:var(--bg)}
+#voicenote{margin:0;padding:8px 16px 0;font-size:13px;color:var(--soft)}
 #note{margin:0;padding:0 16px 10px;font-size:13px;color:var(--soft);min-height:32px}
 aside{display:none;background:var(--field);padding:22px 24px;overflow-y:auto}
 aside h2{font-size:20px;line-height:1.25;margin:0 0 6px}aside p{margin:0 0 14px;font-size:14px}
@@ -81,6 +82,7 @@ progress{width:100%;height:12px;accent-color:#e3b200}
 <main>
   <section id="chat" aria-label="Chat">
     <div id="log" role="log" aria-live="polite"><div id="load" lang="en"><p id="loadtext">Starting the assistant…</p><progress id="bar" max="1"></progress></div></div>
+    <p id="voicenote" lang="en" role="status" hidden></p>
     <label id="auto" hidden><input id="autoread" type="checkbox">መልሶችን በድምፅ አንብብ</label>
     <fieldset id="testers" lang="en" hidden><legend>Testers: grader A</legend></fieldset>
     <div id="level" hidden><i></i></div>

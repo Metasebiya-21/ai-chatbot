@@ -110,3 +110,9 @@ def test_the_chat_starts_while_the_voice_is_still_installing(tmp_path, monkeypat
         real(0.01)
     info = c.get("/api/demo").json()
     assert info["voice"] is True and info["voice_note"] == ""
+
+
+def test_every_element_the_screen_uses_is_on_it():
+    import re
+    page = client().get("/").text
+    assert not set(re.findall(r"\$\('([a-z]+)'\)", page)) - set(re.findall(r'id="([a-z]+)"', page))
