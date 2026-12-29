@@ -290,7 +290,7 @@ def _nli_from_env():
     if not (folder := os.getenv("ASSISTANT_NLI_DIR")):
         return None
     from bank_assistant.adapters.nli import NliChecker
-    return NliChecker(Path(folder), by_sentence=_switched_on("ASSISTANT_NLI_BY_SENTENCE", "off"))
+    return NliChecker(Path(folder), by_sentence=_switched_on("ASSISTANT_NLI_BY_SENTENCE", "on"))
 
 
 def _default_app() -> FastAPI:

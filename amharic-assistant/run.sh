@@ -120,6 +120,12 @@ else
   export HF_HUB_OFFLINE=1  # everything is here already, so the voice asks no outside service for anything
 fi
 
+# Optional: the small model that checks money advice (grader B). Without its folder Gemma does that check.
+if [ -f "$P/nli/model.onnx" ] && [ -f "$P/nli/tokenizer.json" ]; then
+  if .venv/bin/python -c 'import onnxruntime, tokenizers' 2>/dev/null || uv pip install -q -e ".[check]"; then export ASSISTANT_NLI_DIR="$P/nli"
+  else echo "The packages for the advice check could not be installed, so Gemma does that check."; fi
+fi
+
 server=$(find "$P/llama" -name llama-server -type f | head -1)
 mkdir -p "$P/bin"
 # --device none: CPU only. --cache-ram: by default llama.cpp may keep up to 8 GB of old prompts.

@@ -1,7 +1,8 @@
 """Grader B without the chat model: a small model that only says whether one text follows from another (NLI).
 
 Tested with bge-m3-zeroshot-v2.0-c in 8 bits, which reads Amharic: 0.05 s for a short answer on four CPU cores, about
-850 MB of memory. The folder holds model.onnx and tokenizer.json. Nothing leaves this computer.
+1.1 GB of memory at most. On version 6's own money advice, sentence by sentence, it kept 58 of 64 answers that stay within
+the entry and let 0 of 38 others through (the chat model: 64 and 4). The folder holds model.onnx and tokenizer.json. Nothing leaves this computer.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ _END = re.compile(r"(?<=[።!?፧])\s+")
 
 
 class NliChecker:
-    def __init__(self, folder: Path, by_sentence: bool = False, threads: int = 4) -> None:
+    def __init__(self, folder: Path, by_sentence: bool = True, threads: int = 4) -> None:
         import numpy
         import onnxruntime
         from tokenizers import Tokenizer

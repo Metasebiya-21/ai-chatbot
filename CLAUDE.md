@@ -68,6 +68,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_GEMMA_DIR` | Folder holding the chat model's `brain` package. Needs `llama-server` on PATH. The model is private: never commit it, its instructions or its test questions |
 | `ASSISTANT_ADVICE_FILE` | Python file with the advice entries and the two graders: `make(complete, judge)` and `Advice(complete, judge, entries)`. Only used together with the chat model |
 | `ASSISTANT_GRADER_A`, `ASSISTANT_GRADER_B` | `on` or `off`. **By default A is off and B is on** (decided for the demo). Keep the code of both. Testers can switch A on the screen, separately for bank answers and advice; the choice goes with each `/api/ask` as `grade_documents` and `grade_advice` |
+| `ASSISTANT_NLI_DIR` | Folder with `model.onnx` and `tokenizer.json` of an NLI model. It then does grader B's check instead of the chat model, sentence by sentence (`ASSISTANT_NLI_BY_SENTENCE`, `on` by default). Needs the `check` extra and 1.1 GB of memory. `run.sh` uses `private/nli` if it is there |
 | `ASSISTANT_CHECK_ANSWER` | `on` or `off` (default). "Answer or say not found": before a document is quoted, plain Gemma gets only its text and either answers or says that the answer is not there. Then the customer is told so. Gemma's wording is never shown. Testers can switch it on the screen (`check_answer`) |
 | `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
@@ -124,6 +125,7 @@ Two graders can check this on plain Gemma (add-on off). Each has its own switch;
 - **Grader A, retrieval.** Scores whether the chosen document or entry answers the question. A document must reach `FITS`
   (0.65); under `UNRELATED` (0.05) no titles are offered. With no fitting entry the assistant says it has no approved advice.
 - **Grader B, answer.** If the written advice adds or changes something, the entry's own words are shown.
+  The advice file's number rule comes first, then the NLI model (`adapters/nli.py`) or, without one, Gemma. Keep both.
 
 Words that suggest the customer may be in danger go to the chat model's fixed reply before anything else.
 A question takes about 1 second and advice about 10 without a GPU; with the graders on, about 5 and 15 to 30.

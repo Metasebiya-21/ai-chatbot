@@ -314,7 +314,8 @@ titles are offered to tap.
 - **Grader A checks retrieval.** It scores whether the chosen document or entry answers the question. When no entry fits,
   the assistant says it has no approved advice.
 - **Grader B checks the answer.** If the wording adds or changes something, the entry itself is shown instead. It
-  does not notice that the entry is the wrong one for the question; that is grader A's job.
+  does not notice that the entry is the wrong one for the question; that is grader A's job. A small NLI model can do
+  this check instead of Gemma (`ASSISTANT_NLI_DIR`): it is faster and stricter. bge-m3-zeroshot-v2.0-c in 8 bits, 1.1 GB.
 
 **"Answer or say not found"** is a further check for bank answers (`ASSISTANT_CHECK_ANSWER`, off by default). Before a
 document is quoted, plain Gemma gets only the question and that document, and either answers or says that the answer is
