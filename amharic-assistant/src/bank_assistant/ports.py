@@ -6,6 +6,7 @@ still open, so each one sits behind a Protocol and can be swapped without touchi
 
 from __future__ import annotations
 
+from collections.abc import Set
 from typing import Any, Protocol
 
 from bank_assistant.flows import Reading, Task
@@ -22,6 +23,8 @@ class Router(Protocol):
 
 class Retriever(Protocol):
     """Best documents for a question, best first. Must only hold documents a customer may see."""
+
+    words: Set[str]  # the stems of every word in the documents
 
     def search(self, question: str, k: int) -> list[Hit]: ...
 
@@ -50,8 +53,12 @@ class Talker(Protocol):
     def remember(self, session_id: str, text: str, said: str) -> None:
         """Adds a turn that the rules answered to the conversation."""
 
-    def recall(self, session_id: str, text: str) -> str | None:
-        """Answers a question about the conversation itself, from the conversation only."""
+    def told(self, session_id: str) -> list[str]:
+        """What the customer wrote in this conversation, as far as it is kept."""
+
+    def recall(self, session_id: str, text: str, sure: bool = True) -> str | None:
+        """Answers a question about the conversation itself, from the conversation only.
+        Not sure that it is one: None when the conversation does not hold the answer."""
 
     def resolve(self, session_id: str, text: str) -> str:
         """The message with what it refers to earlier in the conversation put in, or unchanged."""
@@ -94,10 +101,15 @@ class DocumentGrader(Protocol):
     """
 
     grades: bool
+    checks_answer: bool  # whether answers() is asked before a document is quoted, when a session has not set it
 
     def find(self, question: str) -> list[Document]: ...
 
     def fits(self, question: str, document: Document) -> float: ...
+
+    def answers(self, question: str, document: Document) -> bool:
+        """False when the model, given only this document, says that the answer is not in it."""
+        ...
 
     def named(self, question: str) -> Document | None:
         """The document whose title, or a listed way to ask for it, is exactly what the customer wrote."""

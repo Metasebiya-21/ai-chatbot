@@ -96,7 +96,10 @@ class ChatterboxVoice:
 
         torch = self._torch
         samples = torch.tensor(wave)
-        times = self._aligner.letter_times(torchaudio.functional.resample(samples, RATE, 16_000).numpy(), plain)
+        try:
+            times = self._aligner.letter_times(torchaudio.functional.resample(samples, RATE, 16_000).numpy(), plain)
+        except RuntimeError:  # the speech is shorter than its letters, so words are missing: nothing can be found in it
+            return set()
         step = TOKEN // 8
         power = torch.stft(samples, 1024, step, 480, torch.hann_window(480), return_complex=True).abs() ** 2
         hertz = torch.linspace(0, RATE / 2, power.shape[0])

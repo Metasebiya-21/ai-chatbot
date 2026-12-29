@@ -12,7 +12,7 @@ import hashlib
 import re
 import time
 
-from bank_assistant import balances, flows, replies, scams
+from bank_assistant import balances, flows, memory, replies, scams
 from bank_assistant.amharic import fold, heard_dont, mask, tokens, usual_words
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, DocumentGrader, Retriever,
@@ -40,7 +40,6 @@ NEW_REQUEST = re.compile(r"ቀሪ|ስንት|እንዴት|ምንድን|ለምን|
 # How the model asks for the next detail, and how it says that a request is cancelled or finished.
 # Words that point back into the conversation: him, her, this, that, another, "and ...?"
 REFERS = re.compile(r"(?:^|\s)(?:[ለከበየስ]?(?:እሱ|እሷ|እርሱ|እርሷ|እነሱ|ሱ|ሷ)|ይሄ|ይህ|ይሄን|ይህን|ያ|ያን|ያኛው|ሌላ|እና|ደግሞ|ቅድም)(?:ም|ን|ስ)?(?=\s|$|[?።፣])|ስ\s*[?？]?\s*$")
-RECALLS = re.compile(r"ስሜ ማን|ስሜን (?:ታ|ያ|አስታ)|ታስታውሳለህ|ታስታውሻለሽ|ያስታውሳሉ|ምን ብዬህ|ምን ብዬ ነበር|ነግሬህ ነበር|ቅድም ምን|ቅድም የ")
 # Someone else told the customer to pay. That is a story, often about fraud, and never an order.
 TOLD = re.compile(r"የሚል ሰው|የሚሉ ሰዎች|ላክ አለኝ|ላኪ አለኝ|ላክ አሉኝ|ክፈል አሉኝ|ላክ ብሎ|ላክ ብለው|ብሎ ደወለ|ብለው ደወሉ")
 DONT = re.compile(r"(?:^|\s)(?:አትላክ|አትላኪ|አትላኩ|እንዳትልክ|እንዳትልኪ|እንዳትልኩ|አትክፈል|አትክፈይ|አትክፈሉ|እንዳትከፍል|እንዳትከፍዪ|እንዳትከፍሉ|አታስተላልፍ|እንዳታስተላልፍ)")
@@ -67,6 +66,7 @@ class Assistant:
         self._router, self._retriever, self._writer = router, retriever, writer
         self._bank, self._audit, self._talker, self._adviser = bank, audit, talker, adviser
         self._grader, self._reader = grader, reader
+        self.grader = grader
         self.start = replies.START  # requests to tap; a document set can bring its own
         # Fixed help for a lost card, so a customer in a hurry is not just told "not yet".
         self.lost_card: Document | None = None
@@ -113,7 +113,7 @@ class Assistant:
         if session.task and not session.task.paused or session.open_request or text == replies.RESUME.say:
             return text  # the open question already says what the answer is about
         words = tokens(text)
-        if not words or RECALLS.search(text) or not (len(words) <= 4 or REFERS.search(text)):
+        if not words or self._points_back(session, text) in (memory.SAID, memory.NEW_WORD) or not (len(words) <= 4 or REFERS.search(text)):
             return text
         if any(fold(d.title) == fold(text) for d in session.offered) or self._grader and self._grader.named(text):
             return text
@@ -131,12 +131,20 @@ class Assistant:
             d["read_as"] = mask(meant) if meant != text else "as written"
         return meant
 
-    def _recall(self, session: Session, text: str, trace: Trace) -> Reply | None:
-        if not (self._talker and session.turns and RECALLS.search(text)) or len(text) > MAX_CHARS or balances.writes_secret(text):
+    def _points_back(self, session: Session, text: str) -> str:
+        if not self._talker or not session.turns:
+            return ""
+        way = memory.asks(text, self._talker.told(session.session_id), self._retriever.words)
+        busy = session.open_request or session.task and not session.task.paused  # then a word in common proves nothing
+        return "" if busy and way != memory.SAID else way
+
+    def _recall(self, session: Session, text: str, trace: Trace,
+                ways: tuple[str, ...] = (memory.SAID, memory.NEW_WORD)) -> Reply | None:
+        if self._points_back(session, text) not in ways or len(text) > MAX_CHARS or balances.writes_secret(text):
             return None
         with trace.step("memory") as d:
             try:
-                said = self._talker.recall(session.session_id, text)
+                said = self._talker.recall(session.session_id, text, self._points_back(session, text) == memory.SAID)
             except (OSError, RuntimeError, KeyError, ValueError):
                 said = None
             d["found"] = "answered from the conversation" if said else "nothing"
@@ -181,6 +189,10 @@ class Assistant:
         was_open, session.open_request = session.open_request, False
         if was_open and any(s.get("follow_up") == "an answer for the open request" for s in trace.steps):
             return self._talk(session, text, ruled, trace, open_request=True)
+        if any(s.get("found") == "not in the document" for s in trace.steps):
+            return ruled
+        if ruled.kind is ReplyKind.UNSURE and (recalled := self._recall(session, text, trace, (memory.SAME_WORD,))):
+            return recalled  # no document answers it, but the customer said something about it before
         if ruled.kind is ReplyKind.UNSURE and not (talking and len(tokens(text)) <= 3) and self._about_service(text, trace):
             return ruled  # titles to tap, or "no answer in the bank's documents": never the model's own knowledge
         gives_way = self._gives_way(session, ruled, talking, text)
@@ -192,7 +204,13 @@ class Assistant:
             session.offered = tuple(o for o in session.offered if o.doc_id in meant)[:2] if advice.kind is ReplyKind.CHAT else ()
             advice.options = (*_choices(session.offered), *advice.options)
             return advice
+        if (gives_way and ruled.kind is ReplyKind.UNSURE and self._checks_answer(session) and not talking
+                and not self._talker.works_out(text) and any(s.get("picked") for s in trace.steps)):
+            return ruled  # with the check on, a message that a bank document is near never gets the model's own words
         return self._talk(session, text, ruled, trace) if gives_way else ruled
+
+    def _checks_answer(self, session: Session) -> bool:
+        return bool(self._grader) and (self._grader.checks_answer if session.check_answer is None else session.check_answer)
 
     def _model_asked(self, session: Session) -> bool:
         """A short message now is an answer for the model. With memory only an open request counts: after "hello, how can
@@ -341,7 +359,7 @@ class Assistant:
             found, near = self._second_look(session, text, self._retriever.search(text, 3), trace)
             if found:  # "can I pay for electricity here?" is a question, not a payment
                 session.last_route = Route.QUESTION
-                return self._answer(text, found, trace)
+                return self._answer_or_not_found(session, text, found, trace)
             if near:
                 session.offered = near
                 return Reply(ReplyKind.UNSURE, replies.NOT_SURE, options=(*_choices(near), replies.SPECIALIST))
@@ -494,7 +512,7 @@ class Assistant:
         if self._grader and not (self._model_asked(session) and len(tokens(text)) <= 3):  # a short answer is for the model
             found, near = self._second_look(session, text, hits, trace)
             if found:
-                return self._answer(text, found, trace)
+                return self._answer_or_not_found(session, text, found, trace)
             if near:
                 session.offered = near
                 return Reply(ReplyKind.UNSURE, replies.NOT_SURE, options=(*_choices(near), replies.SPECIALIST))
@@ -543,6 +561,20 @@ class Assistant:
             near = tuple(dict.fromkeys((*(picked if fitting else ()), *by_words)))[:4] if fit >= UNRELATED or not graded else ()
             d["verdict"] = "offer" if near else "nothing fits"
             return None, near
+
+    def _answer_or_not_found(self, session: Session, text: str, document: Document, trace: Trace) -> Reply:
+        """With this check on, a document is quoted only if the model finds the answer in it. The bank's own words are shown."""
+        if self._checks_answer(session):
+            with trace.step("answer or not found") as d:
+                try:
+                    found = self._grader.answers(text, document)
+                    d["found"] = "the answer is in the document" if found else "not in the document"
+                except (OSError, RuntimeError, KeyError, ValueError):
+                    found, d["found"] = True, "failed, so the document is quoted"
+            if not found:
+                session.offered = (document,)
+                return Reply(ReplyKind.UNSURE, replies.NO_ANSWER, options=(*_choices(session.offered), replies.SPECIALIST))
+        return self._answer(text, document, trace)
 
     def _answer(self, text: str, document: Document, trace: Trace) -> Reply:
         with trace.step("write and check") as d:

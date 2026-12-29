@@ -96,7 +96,23 @@ def usual_words(text: str) -> str:
     """The message with mixed-in English words, and names joined to ለ, written the usual way."""
     for pattern, usual in _MIXED:
         text = pattern.sub(usual, text)
-    return re.sub(r"(?<!\S)ላ(\w+)", lambda m: f"ለአ{m[1]}" if fold("አ" + m[1]) in _NAMES else m[0], text)
+    text = re.sub(r"(?<!\S)ላ(\w+)", lambda m: f"ለአ{m[1]}" if fold("አ" + m[1]) in _NAMES else m[0], text)
+    return _finished(text)
+
+
+# The two words that ask for a transfer, for when the end was cut off: አስተላል, ማስተላ.
+_TRANSFERS = (("አስተላልፍልኝ", "አስተላልፍልኝ"), ("ማስተላለፍ", "ማስተላለፍ እፈልጋለሁ"))
+
+
+def _finished(text: str) -> str:
+    """Finishes a cut-off "transfer" at the end of the message. Only the last word, and never a name or an amount."""
+    before, _, last = text.rstrip(" ።.!").rpartition(" ")
+    heard = _consonants(fold(last))
+    for word, whole in _TRANSFERS:
+        if len(heard) >= 4 and heard[:4] == _consonants(word)[:4] and _consonants(word).startswith(heard) and (
+                len(heard) < len(_consonants(word)) and fold(last) not in ("አስተላልፍ", "አስተላልፊ", "አስተላለፈ")):
+            return f"{before} {whole}".strip()
+    return text
 
 
 def _consonants(word: str) -> str:

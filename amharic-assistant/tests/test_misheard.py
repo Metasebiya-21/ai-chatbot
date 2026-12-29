@@ -94,3 +94,18 @@ def test_amounts_in_words_are_understood_as_well_as_digits():
     for text in ("ለዮናስ አስራ ሁለት ሺህ ብር ላክለት", "ለፋጡማ ስድስት ሺህ ሶስት መቶ ብር ላክ", "አምስት መቶ ብር ለከበደ መላክ እፈልጋለሁ"):
         found = ROUTER.route(text)
         assert found.route is Route.TRANSFER and found.confidence >= 0.6
+
+
+@pytest.mark.parametrize("heard, whole", [
+    ("ብር አስተላል", "ብር አስተላልፍልኝ"), ("ብር አስተላልፍሊ", "ብር አስተላልፍልኝ"), ("ለአበበ 150 ብር አስተላ", "ለአበበ 150 ብር አስተላልፍልኝ"),
+    ("ገንዘብ ማስተላ", "ገንዘብ ማስተላለፍ እፈልጋለሁ"),
+    *((t, t) for t in ("ብር አስተላልፍ", "ብር አስተላለፍኩ", "ብር አታስተላል", "አስተዳደር", "ገንዘብ ማስተላለፍ", "ማስተላለፊያ ክፍያ ስንት ነው", "")),
+])
+def test_a_cut_off_transfer_word_is_finished(heard, whole):
+    assert usual_words(heard) == whole
+
+
+def test_a_cut_off_transfer_asks_for_whom():
+    model = Reads()
+    chat = Chat(talker=model, reader=model)
+    assert chat("ብር አስተላል").text == replies.ASK["recipient"]

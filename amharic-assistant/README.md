@@ -62,7 +62,8 @@ Two more variables work with it: `ASSISTANT_ADVICE_FILE`, a Python file with adv
 first grader (does it fit the question?) is off and the second (does the answer stay within the entry?) is on; set
 `ASSISTANT_GRADER_A` or `ASSISTANT_GRADER_B` to `on` or `off` to change that. Two switches
 above the text box do the same for the first grader while the app runs. On 4 CPU cores a question took about
-1 second and advice about 10 without them, and about 5 and 15 to 30 with them. The first question after a start can wait about 25 more.
+1 second and advice about 10 without them, and about 5 and 15 to 30 with them. A third switch, "Answer or say not found" (`ASSISTANT_CHECK_ANSWER`, off by default), lets Gemma say that the chosen document does not hold the answer.
+After a start, `GET /api/demo` says `"ready": true` once the model has read its instructions and the titles, about a minute without a GPU.
 
 ## How a message is handled
 

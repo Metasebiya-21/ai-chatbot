@@ -8,7 +8,6 @@ It prepares a request, such as a transfer, as rows to show. It cannot send anyth
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import importlib
 import json
@@ -22,12 +21,16 @@ from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
+from bank_assistant import replies
 from bank_assistant.amharic import fold, tokens
 from bank_assistant.flows import OTHER, OWN, PHONE, WALLET, Reading, Task
 from bank_assistant.models import Account, Card, Document, Route, Talked
 from bank_assistant.ports import TalkerUnavailable
 
 CONVERSATIONS_KEPT = 200
+AIRTIME = "የአየር ሰዓት"  # as the model names this service
+# "Top up my own phone": the model asked for whom, although it had been told.
+OWN_AIRTIME = re.compile(r"(?=.*(?:^|\s)(?:ለራሴ|ለኔ|ለእኔ)(?:\W|$))(?=.*(?:ካርድ|የአየር ሰዓት|ኤርታይም)).*(?:^|\s)ሙ[ላይ](?:ልኝ|\W|$)")
 WHICH_WAY = "በዚሁ ባንክ ሂሳብ ነው፣ ወደ ሌላ ባንክ ነው ወይስ በስልክ ቁጥር?"
 
 
@@ -138,6 +141,7 @@ KEPT = 10  # messages the model sees in full, about five turns; of older ones on
 NOTE = "ቀደም ብዬ ያልኳቸው፦ "
 NOTED = "እሺ፣ አስታውሳለሁ።"
 NOTE_CHARS = 500
+NOT_TOLD = re.compile(r"አልነገ|አልገለ|አልተጠቀሰ|አልተገለ|አልተነገ|አልተናገ|አላነሱ|አልጠቀሱ|አላውቅም|መረጃ የለ|አላገኘሁ")
 NAME = re.compile(r"(?:^|\s)ስሜ(?=\s)(?!.*[?？])")
 ABOUT_ME = re.compile(r"ነኝ|አለኝ|አሉኝ|(?:^|\s)[ለከየ]?(?:ልጄ|ልጆቼ|እህቴ|ወንድሜ|እናቴ|አባቴ|ባለቤቴ|ባሌ|ሚስቴ|ጓደኛዬ|ደሞዜ|ሥራዬ|ስራዬ)|እፈልጋለሁ|ልገዛ|ለመግዛት")
 
@@ -160,6 +164,8 @@ class GemmaTalker:
                 talk = self._talk_of(session_id)
             self._tell_balance(talk, accounts)
             self._shorten(talk)
+            if own := self._own_airtime(talk, text):
+                return own
             before = list(talk.history)
             try:
                 said = talk.turn(text)
@@ -172,6 +178,29 @@ class GemmaTalker:
             said["why"] = "assumed another bank"
         card = said["card"] and Card(said["card"]["service"], tuple((k, v) for k, v in said["card"]["rows"]))
         return Talked(said["text"], card or None, said["why"])
+
+    def _own_airtime(self, talk, text: str) -> Talked | None:
+        """Airtime for the customer's own phone, written by code. The model sees it later like a turn of its own."""
+        money = self._chat.money
+        amounts = [n for n, _ in money.amounts(text)]
+        waiting, talk.own_airtime = getattr(talk, "own_airtime", False), False
+        if waiting and not amounts and (bare := re.fullmatch(r"(\d[\d,]*)", text.strip(" ።.!"))):
+            amounts = [int(bare[1].replace(",", ""))]
+        if not (OWN_AIRTIME.search(text) or waiting and amounts) or len(amounts) > 1 or not all(amounts):
+            return None
+        said, line, card = replies.ASK["amount"], "", None
+        if amounts:
+            said, line = replies.REVIEW_BILL, f"\n>> {AIRTIME} | ራሴ | {money.words(amounts[0])} ብር"
+            card = Card(AIRTIME, (("ለማን", "ለራስዎ"), (replies.ROWS["amount"], f"{amounts[0]:,} ብር")))
+        talk.history += [{"role": "user", "content": text}, {"role": "assistant", "content": said + line}]
+        talk.own_airtime = not amounts  # so that the next message is read as the amount
+        return Talked(said, card, None)
+
+    def warm_up(self) -> None:
+        """Read the long instructions once, so that no customer waits for it."""
+        system = self._chat.system(self._chat.SERVICES, "balance ")
+        self._ask([{"role": "system", "content": system}, {"role": "user", "content": "ሰላም"}], 1, self._chat.STRENGTH)
+        self.complete([{"role": "user", "content": READ.format(context="", text="ሰላም")}], 1, scale=0)
 
     def read(self, text: str, task: Task | None) -> Reading | None:
         """The details in one message. Code reads numbers, amounts and ways; the model reads names, and only names said."""
@@ -274,19 +303,25 @@ class GemmaTalker:
         new = [w for w in tokens(said) if w[:3] not in stems and w[1:4] not in stems and not JOINING.match(w)]
         return text if new else said  # small joining words may be new, a new subject may not
 
-    def recall(self, session_id: str, text: str) -> str | None:
+    def told(self, session_id: str) -> list[str]:
+        talk = self._talks.get(session_id)
+        return [line.partition(": ")[2] for line in self._as_text(talk).split("\n") if line.startswith("Customer: ")] if talk else []
+
+    def recall(self, session_id: str, text: str, sure: bool = True) -> str | None:
         """Answers a question about the conversation itself, such as "do you remember my name?"."""
         talk = self._talks.get(session_id)
         if not talk or not talk.history:
             return None
         chat = self._as_text(talk)
-        own = [line.partition(": ")[2] for line in chat.split("\n") if line.startswith("Customer: ")]
+        own = self.told(session_id)
         wanted = NAME if re.search(r"ስሜ|ማን ነኝ", text) else ABOUT_ME  # shown again, because the model overlooks them
         facts = "\n".join(f"- {line}" for line in own if wanted.search(line))
         facts = facts and f"\nWHAT THE CUSTOMER TOLD ABOUT THEMSELVES IN THIS CHAT:\n{facts}\n"
         said = self.complete([{"role": "user", "content": RECALL.format(chat=chat, facts=facts, text=text)}], 80, scale=0)
         said = re.sub(r"[*_#`]", "", said).strip().split("\n")[0].strip()
         money = self._chat.money
+        if not sure and NOT_TOLD.search(said):
+            return None
         return None if not said or money.numbers(said) - money.numbers(f"{chat} . {text}") else said
 
     @staticmethod
@@ -357,6 +392,9 @@ class GemmaTalker:
         talk.balance, talk.system, talk.last = birr, system, (0, "")  # the corrected copy reads these
 
 
+ANSWER = ("You are an Amharic bank assistant. Answer the customer's question only from the TEXT, in one or two short Amharic "
+          "sentences. If the TEXT does not contain the answer, write exactly: ይህን መረጃ አላገኘሁም።\n\nTEXT: ")
+NOT_FOUND = re.compile(r"አላገኘሁም|ማግኘት አልቻልኩም|አልተገኘም|አልተገለጸም|አልተገለፀም|አልተጠቀሰም|አይገልጽም|አይገልፅም|አልተካተተም|መረጃ የለ|አላውቅም")
 ABOUT = """What is this message to a bank's app about? Answer with one letter.
 A: the bank's app or services: how to do something in it, a card, PIN, code, account, transfer, payment, bill, statement, branch, fee, rate or limit
 B: advice on handling money: how to save, spend less, get out of debt, plan, start a business, or tell whether an offer is a fraud
@@ -459,8 +497,9 @@ class GradedDocuments:
     """The advice file's search and grader A, used on the bank's documents."""
 
     def __init__(self, make: Callable[[Path], object], documents: list[Document], grades: bool = True,
-                 judge: Callable[[str], dict[str, float]] | None = None) -> None:
-        self.grades = grades
+                 judge: Callable[[str], dict[str, float]] | None = None,
+                 complete: Callable[..., str] | None = None, checks_answer: bool = False) -> None:
+        self.grades, self.checks_answer, self._complete = grades, checks_answer, complete
         self._documents = {d.doc_id: d for d in documents if d.access == "public"}
         self._names = {" ".join(tokens(n)): d for d in self._documents.values() for n in (*d.asked_as, d.title)}
         entries = [{"id": d.doc_id, "title": d.title, "text": d.text, "asked_as": list(d.asked_as) or [d.title],
@@ -470,18 +509,24 @@ class GradedDocuments:
             file.write_text(json.dumps({"entries": entries}, ensure_ascii=False), encoding="utf-8")
             self._graders = make(file)
         self._judge = judge
-        # Reading the list of titles takes about 25 seconds without a GPU, so do it before the first customer asks.
-        threading.Thread(target=self._warm_up, daemon=True).start()
 
-    def _warm_up(self) -> None:
-        with contextlib.suppress(Exception):  # the first question then pays for it instead
-            self.find("ሰላም")
+    def warm_up(self) -> None:
+        """Reading the list of titles takes about 25 seconds without a GPU, so do it before the first customer asks."""
+        self.about_service("ሰላም")
+        self.find("ሰላም")
 
     def find(self, question: str) -> list[Document]:
         return [self._documents[e["id"]] for e in self._graders.find(question)]
 
     def fits(self, question: str, document: Document) -> float:
         return self._graders.grade_a(question, {"title": document.title, "text": document.text})
+
+    def answers(self, question: str, document: Document) -> bool:
+        """Plain Gemma answers from the text or says "not found". Only that choice is used: its wording is never shown."""
+        if self._complete is None:
+            return True
+        said = self._complete([{"role": "system", "content": ANSWER + document.text}, {"role": "user", "content": question}], 120, scale=0)
+        return not NOT_FOUND.search(said)
 
     def named(self, question: str) -> Document | None:
         return self._names.get(" ".join(tokens(question)))

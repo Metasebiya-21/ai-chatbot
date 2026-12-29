@@ -8,6 +8,7 @@ with ASSISTANT_VOICE_BASE_DIR to downloaded Chatterbox models to read replies al
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import secrets
@@ -76,6 +77,7 @@ class AskRequest(BaseModel):
     # Grader A on the testers' switches. Left out: as the server was started.
     grade_documents: bool | None = None
     grade_advice: bool | None = None
+    check_answer: bool | None = None  # "answer or say not found"
 
 
 def _speech_from_env() -> SpeechToText | None:
@@ -191,14 +193,27 @@ def _switched_on(name: str, default: str) -> bool:
 
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
                voice: TextToSpeech | None = None, on_stop: Callable[[], None] | None = None,
-               grader_a: dict[str, bool] | None = None) -> FastAPI:
-    """grader_a: how grader A starts, for each of "documents" and "advice" that has one. It becomes switches on the screen."""
+               grader_a: dict[str, bool] | None = None, check_answer: bool | None = None, warm_up: list[Callable[[], None]] | None = None) -> FastAPI:
+    """warm_up: what the chat model reads once at the start. Fixed replies work meanwhile, and "ready" says when it is done.
+    grader_a: how grader A starts, for each of "documents" and "advice" that has one. It becomes switches on the screen.
+    check_answer: how "answer or say not found" starts, or None when there is no such check."""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        threading.Thread(target=warm, daemon=True).start()
         yield
         if on_stop:
             on_stop()
+
+    warmed = threading.Event()
+    if not warm_up:
+        warmed.set()
+
+    def warm() -> None:
+        for step in warm_up or ():
+            with contextlib.suppress(Exception):  # the first question then pays for it instead
+                step()
+        warmed.set()
 
     app, sessions = FastAPI(title="Amharic bank assistant", lifespan=lifespan), Sessions()
     shared_audio: dict[str, bytes] = {}  # never holds a balance
@@ -210,9 +225,11 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
     @app.get("/api/demo")
     def demo() -> dict[str, Any]:
         notes = {part: getattr(part, "waiting", "") for part in (speech, voice) if part is not None}  # what is still installing
-        return {"customers": bank.customers(), "speech": notes.get(speech) == "", "voice": notes.get(voice) == "",
+        if not warmed.is_set():
+            notes["model"] = "The chat model is still starting, so the first answers can be slow."
+        return {"customers": bank.customers(), "ready": warmed.is_set(), "speech": notes.get(speech) == "", "voice": notes.get(voice) == "",
                 "late_note": " ".join(n for n in notes.values() if n),
-                "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start], "grader_a": grader_a or {}}
+                "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start], "grader_a": grader_a or {}, "check_answer": check_answer}
 
     # DEMO ONLY: picking a customer stands in for the bank app's login. In the real app the
     # customer id must come from the login token, or anyone could read anyone's balance.
@@ -226,6 +243,7 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
     def ask(body: AskRequest) -> dict[str, Any]:
         session = sessions.get(body.session_id)
         session.grade_documents, session.grade_advice = body.grade_documents, body.grade_advice
+        session.check_answer = body.check_answer
         reply = assistant.handle(session, body.text)
         reply_id = secrets.token_urlsafe(8)
         session.spoken[reply_id] = (spoken.reply(reply), bool(reply.accounts))
@@ -276,20 +294,21 @@ def _default_app() -> FastAPI:
     voice = _late(LateVoice, "VOICE", partial(_voice_from_env, speech))
     talker = _talker_from_env()
     documents = os.getenv("ASSISTANT_DOCUMENTS")
-    adviser = grader = switches = None
+    adviser = grader = switches = checks = None
     if advice := _advice_module(talker):
         from bank_assistant.adapters.gemma import GradedDocuments, SwitchedAdvice
         grader_a, grader_b = _switched_on("ASSISTANT_GRADER_A", "off"), _switched_on("ASSISTANT_GRADER_B", "on")
         adviser = SwitchedAdvice(advice.make(talker.complete, talker.judge), grader_a, grader_b)
         switches = {"advice": grader_a}
         if documents:  # the made-up documents are few, and the word search was tuned on them
+            checks = _switched_on("ASSISTANT_CHECK_ANSWER", "off")
             grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge), grades=grader_a,
-                             judge=talker.judge)
+                             judge=talker.judge, complete=talker.complete, checks_answer=checks)
             switches = {"documents": grader_a, **switches}
     assistant = build_assistant(data, bank, audit, talker=talker, reader=talker, adviser=adviser, grader=grader,
                                 documents_file=Path(documents) if documents else None)
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
-                      switches)
+                      switches, checks, [m.warm_up for m in (talker, assistant.grader) if m])
 
 
 app = _default_app()

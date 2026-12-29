@@ -84,7 +84,7 @@ progress{width:100%;height:12px;accent-color:#e3b200}
     <div id="log" role="log" aria-live="polite"><div id="load" lang="en"><p id="loadtext">Starting the assistant…</p><progress id="bar" max="1"></progress></div></div>
     <p id="latenote" lang="en" role="status" hidden></p>
     <label id="auto" hidden><input id="autoread" type="checkbox">መልሶችን በድምፅ አንብብ</label>
-    <fieldset id="testers" lang="en" hidden><legend>Testers: grader A</legend></fieldset>
+    <fieldset id="testers" lang="en" hidden><legend>Testers</legend></fieldset>
     <div id="level" hidden><i></i></div>
     <form id="form">
       <input id="text" autocomplete="off" maxlength="600" placeholder="ጥያቄዎን ይጻፉ" aria-label="ጥያቄዎን ይጻፉ" disabled>
@@ -306,9 +306,11 @@ try {
   for (const c of info.customers) { const o = el('option', '', `${c.name} · ${c.about}`); o.value = c.id; $('customer').append(o); }
   $('customer').disabled = false;
   if (info.own_documents) { starters = info.start; showTry([['Try', info.start]]); }
-  for (const [what, on] of Object.entries(info.grader_a || {})) {  // switches for testers, sent with every message
-    const label = el('label'), box = el('input'); box.type = 'checkbox'; box.setAttribute('role', 'switch'); box.name = `grade_${what}`; box.checked = on;
-    label.append(box, {documents: 'Bank answers', advice: 'Money advice'}[what]); $('testers').append(label); $('testers').hidden = false;
+  const switches = Object.entries(info.grader_a || {}).map(([what, on]) => [`grade_${what}`, on]);  // for testers, sent with every message
+  if (typeof info.check_answer === 'boolean') switches.push(['check_answer', info.check_answer]);
+  for (const [name, on] of switches) {
+    const label = el('label'), box = el('input'); box.type = 'checkbox'; box.setAttribute('role', 'switch'); box.name = name; box.checked = on;
+    label.append(box, {grade_documents: 'Grader A: bank answers', grade_advice: 'Grader A: money advice', check_answer: 'Answer or say not found'}[name]); $('testers').append(label); $('testers').hidden = false;
   }
   const lateState = i => {  // the microphone and the voice can arrive while the chat is already open
     if (onServer && i.speech && $('mic').hidden) modelVoice();
