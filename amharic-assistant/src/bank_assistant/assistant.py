@@ -31,6 +31,12 @@ MISSES_BEFORE_HANDOFF = 2
 ORDER = re.compile(r"(?:^|\s)(?:ላክ|ላኪ|ላኩ|ክፈል|ክፈይ|ክፈሉ|አስተላልፍ|አስተላልፊ|አዛውር|አዘዋውር|አስገባ|ሙላ)(?:ልኝ|ልን|ለት|ላት|ው|ት|\b)|እፈልጋለሁ|ልትረዳኝ|እርዳታ|ፈልጌ|እፈልግ")
 ASKS = re.compile(r"እንዴት|ይቻላል|እችላለሁ|ለምን|ምንድን|ይቆረጣል")
 
+# In the middle of a transfer these start something new; anything else is an answer for the transfer.
+NEW_REQUEST = re.compile(r"ቀሪ|ስንት|እንዴት|ምንድን|ለምን|ይቻላል|እችላለሁ|አሳየኝ|አሳዪኝ|ንገረኝ")
+# How the model asks for the next detail, and how it says that a request is cancelled or finished.
+WAITS = re.compile(r"[?？]|ወይስ|ይንገሩኝ|ያስገቡ")
+OVER = re.compile(r"ተሰር[ዟዞዝ]|ሌላ\s+(?:ምን|ነገር|የም)")
+
 
 class Assistant:
     def __init__(self, router: Router, retriever: Retriever, writer: AnswerWriter,
@@ -76,6 +82,9 @@ class Assistant:
         Balances, quoted documents, refusals and the handoff to staff always stay as the rules wrote them.
         """
         talking, session.talking = session.talking, False
+        was_open, session.open_request = session.open_request, False
+        if was_open and any(s.get("follow_up") == "an answer for the open request" for s in trace.steps):
+            return self._talk(session, text, ruled, trace, open_request=True)
         if ruled.kind is ReplyKind.UNSURE and not (talking and len(tokens(text)) <= 3) and self._about_service(text, trace):
             return ruled  # titles to tap, or "no answer in the bank's documents": never the model's own knowledge
         gives_way = self._gives_way(session, ruled, talking, text)
@@ -89,8 +98,10 @@ class Assistant:
         return self._talk(session, text, ruled, trace) if gives_way else ruled
 
     def _about_service(self, text: str, trace: Trace) -> bool:
-        if not self._grader or self._talker.works_out(text):
+        if not self._grader or not self._talker or self._talker.works_out(text):
             return False
+        if asked := next((s for s in trace.steps if s["step"] == "about"), None):  # once for each message
+            return asked["found"] == "a question about the bank"
         with trace.step("about") as d:
             try:
                 service = self._grader.about_service(text)
@@ -104,7 +115,7 @@ class Assistant:
         """Grader A found a bank document that fits, so its title is offered rather than general advice."""
         return any(s.get("fits", 0) >= FITS for s in trace.steps)
 
-    def _talk(self, session: Session, text: str, ruled: Reply, trace: Trace) -> Reply:
+    def _talk(self, session: Session, text: str, ruled: Reply, trace: Trace, open_request: bool = False) -> Reply:
         with trace.step("chat model") as d:
             try:
                 accounts = self._bank.accounts(session.customer_id)
@@ -119,6 +130,8 @@ class Assistant:
             if said.why:
                 d["check"] = said.why.split(":")[0]  # what follows can repeat the customer's words
         session.talking, session.offered = True, ()
+        paying = open_request or any(s.get("route") in (Route.TRANSFER.value, Route.BILL.value) for s in trace.steps)
+        session.open_request = bool(said.card) or paying and bool(WAITS.search(said.text)) and not OVER.search(said.text)
         if said.card and "ካርድ" in said.card.service:  # the model says the card is being blocked, which is not true
             return self._later(session, text, Route.CARD, trace)
         if said.card:
@@ -184,6 +197,9 @@ class Assistant:
             routing = self._router.route(text)
             route, sure = routing.route, routing.confidence >= ROUTE_CONFIDENCE
             d.update(route=route.value, confidence=round(routing.confidence, 3))
+            if self._answers(session, text, route, sure):
+                d["follow_up"] = "an answer for the open request"
+                return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=self.start)
             if self._continues_balance(session, text, route, sure):
                 route, sure, d["follow_up"] = Route.BALANCE, True, True
 
@@ -210,12 +226,19 @@ class Assistant:
         if found.kind is ReplyKind.ANSWER:
             session.last_route = Route.QUESTION
             return found
-        if sure and route is Route.OTHER and not (self._grades(session) and found.text == replies.NOT_SURE):
+        if (sure and route is Route.OTHER and not (self._grades(session) and found.text == replies.NOT_SURE)
+                and not self._about_service(text, trace)):
             return Reply(ReplyKind.UNSURE, replies.OFF_TOPIC, options=self.start)
         if not sure and routing.route is Route.BALANCE:
             session.last_route = previous
             return Reply(ReplyKind.UNSURE, replies.NOT_UNDERSTOOD, options=self.start)
         return found
+
+    @staticmethod
+    def _answers(session: Session, text: str, route: Route, sure: bool) -> bool:
+        """"በዚሁ ባንክ ሂሳብ" after "which bank?": it names an account, but it is no balance request."""
+        return (session.open_request and not NEW_REQUEST.search(text)
+                and not (sure and route in (Route.CARD, Route.HUMAN)))
 
     @staticmethod
     def _continues_balance(session: Session, text: str, route: Route, sure: bool) -> bool:
@@ -305,7 +328,7 @@ class Assistant:
             if fitting and picked[0] in [h.document for h in hits]:
                 d["verdict"] = "answer"
                 return picked[0], ()
-            near = tuple(dict.fromkeys((*(picked if fitting else ()), *by_words)))[:3] if fit >= UNRELATED or not graded else ()
+            near = tuple(dict.fromkeys((*(picked if fitting else ()), *by_words)))[:4] if fit >= UNRELATED or not graded else ()
             d["verdict"] = "offer" if near else "nothing fits"
             return None, near
 

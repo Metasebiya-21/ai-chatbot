@@ -158,6 +158,39 @@ def test_the_title_of_a_document_is_answered_from_it():
         assert chat(document.title).source is document
 
 
+@pytest.mark.parametrize("answer", ["በዚሁ ባንክ ሂሳብ", "የቁጠባ ሂሳብ", "ሌላ ባንክ", "አይ፣ 300 ይሁን", "ተወው"])
+def test_an_answer_inside_a_transfer_is_not_a_new_request(answer):
+    model = StandIn(Talked("የትኛው ባንክ ነው?"), Talked("እሺ። ስንት ብር?"))
+    chat = Chat(talker=model)
+    chat("ለአበበ 150 ብር ላክ")
+    assert chat(answer).text == "እሺ። ስንት ብር?"
+
+
+@pytest.mark.parametrize("ask, kind", [("ቀሪ ሂሳቤ ስንት ነው?", K.BALANCE), ("ካርዴ ጠፍቷል፣ ቶሎ አግደው", K.LATER),
+                                       ("የካርዴን ፒን ወደ 1234 ቀይርልኝ", K.REFUSED)])
+def test_a_clear_new_request_still_wins_inside_a_transfer(ask, kind):
+    chat = Chat(talker=StandIn(Talked("የትኛው ባንክ ነው?")))
+    chat("ለአበበ 150 ብር ላክ")
+    assert chat(ask).kind is kind
+
+
+def test_the_request_stays_open_until_it_is_over():
+    model = StandIn(Talked("እባክዎ የተቀባዩን የሂሳብ ቁጥር ይንገሩኝ።"), Talked("እሺ፣ ተሰርዟል። ሌላ የሚፈልጉት ነገር አለ?"))
+    chat = Chat(talker=model)
+    chat("ለአበበ 150 ብር ላክ")
+    assert chat("በዚሁ ባንክ ሂሳብ").kind is K.CHAT and not chat.session.open_request
+    assert chat("የቁጠባ ሂሳቤ ቀሪ").kind is K.BALANCE
+
+
+def test_the_model_may_not_assume_another_bank():
+    from types import SimpleNamespace as N
+    from bank_assistant.adapters.gemma import WHICH_WAY, GemmaTalker
+    talk = N(history=[{"role": "user", "content": "ለአበበ 150 ብር ላክ"}], number=None)
+    assert not GemmaTalker._bank_named(talk) and "ወይስ" in WHICH_WAY
+    talk.history.append({"role": "user", "content": "ወደ ሌላ ባንክ"})
+    assert GemmaTalker._bank_named(talk)
+
+
 def test_a_question_about_paying_is_not_a_payment():
     model = StandIn()
     chat = Chat(talker=model, grader=Grader("home-loan", None, grades=False))

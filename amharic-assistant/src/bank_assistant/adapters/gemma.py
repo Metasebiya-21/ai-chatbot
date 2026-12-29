@@ -27,6 +27,7 @@ from bank_assistant.models import Account, Card, Document, Talked
 from bank_assistant.ports import TalkerUnavailable
 
 CONVERSATIONS_KEPT = 200
+WHICH_WAY = "በዚሁ ባንክ ሂሳብ ነው፣ ወደ ሌላ ባንክ ነው ወይስ በስልክ ቁጥር?"
 
 
 class GemmaTalker:
@@ -52,8 +53,18 @@ class GemmaTalker:
             except (OSError, RuntimeError, KeyError, ValueError) as e:
                 self._talks.pop(session_id, None)
                 raise TalkerUnavailable from e
+        if not said["card"] and "የትኛው ባንክ" in said["text"] and not self._bank_named(talk):
+            # Nobody said that it goes to another bank. The model must see the question that was really asked.
+            said["text"] = talk.history[-1]["content"] = WHICH_WAY
+            said["why"] = "assumed another bank"
         card = said["card"] and Card(said["card"]["service"], tuple((k, v) for k, v in said["card"]["rows"]))
         return Talked(said["text"], card or None, said["why"])
+
+    @staticmethod
+    def _bank_named(talk) -> bool:
+        """The customer mentioned a bank, or gave an account number, somewhere in this conversation."""
+        said = " ".join(m["content"] for m in talk.history if m["role"] == "user")
+        return bool(re.search(r"ባንክ|\d{8,}", said)) or bool(talk.number)
 
     def urgent(self, text: str) -> bool:
         return bool(self._chat.fixed.DESPAIR.search(self._chat.money.same(text).lower()))
