@@ -1,7 +1,7 @@
 #!/bin/bash
-# Run the assistant with Gemma on this computer, on the CPU only. Nothing a customer writes leaves it.
+# Run the assistant with Gemma and the Chatterbox voice on this computer, on the CPU only. Nothing a customer writes leaves it.
 #
-#   bash run.sh                 the first time it finds gemma-pack.zip in Downloads, then downloads 2.3 GB
+#   bash run.sh                 the first time it finds gemma-pack.zip in Downloads, then downloads about 6 GB
 #   bash run.sh path/to/zip     when the pack is somewhere else, or to put in a newer one
 #
 # Everything it adds goes into private/ and .venv/ in this folder. Git ignores both.
@@ -62,8 +62,11 @@ fi
 disk=$(df -Pk . | awk 'NR == 2 {printf "%d", $4 / 1024}')
 echo "Memory: $((memory / 1024)) GB, about $((free / 1024)) GB free. Disk: $((disk / 1024)) GB free."
 [ "$memory" -ge 7500 ] || stop "Gemma needs a computer with at least 8 GB of memory."
-if [ "$free" -lt 5000 ]; then echo "Memory is short: Gemma uses about 5.5 GB. Close other apps and browser tabs, or replies will be slow."; fi
-if [ ! -f "$P/app/brain/gemma-amharic.gguf" ] && [ "$disk" -lt 4000 ]; then stop "4 GB of free disk space is needed. Free some space and run this again."; fi
+if [ "$free" -lt 9500 ]; then echo "Memory is short: Gemma and the voice together use about 9.5 GB. It still starts, but close other apps and browser tabs, or it will be slow."; fi
+needed=1000
+[ -f "$P/app/brain/gemma-amharic.gguf" ] || needed=$((needed + 3000))
+[ -f "$P/voice-base/t3_mtl23ls_v3.safetensors" ] || needed=$((needed + 5000))
+[ "$disk" -ge "$needed" ] || stop "$((needed / 1000)) GB of free disk space is needed. Free some space and run this again."
 
 # ---------- programs and model ----------
 export PATH="$P/bin:$PATH"
@@ -74,6 +77,19 @@ fi
 [ -d .venv ] || uv venv -q --python 3.12
 [ -x .venv/bin/uvicorn ] || uv pip install -q -e .
 .venv/bin/python scripts/get_gemma.py "$P"
+
+# The voice. It is always on. The one computer it cannot run on is an Intel Mac: PyTorch, which it needs, stopped there.
+if [ "$(uname -s)" = Darwin ] && [ "$(.venv/bin/python -c 'import platform; print(platform.machine())')" != arm64 ]; then
+  echo "This Mac has an Intel processor, or Terminal runs in Intel mode. The voice needs an Apple chip, so replies are not read aloud here."
+else
+  if ! ls -d .venv/lib/python*/site-packages/chatterbox >/dev/null 2>&1; then
+    echo "Installing the programs the voice needs, once only"
+    uv pip install -q -e ".[voice]" || stop "the voice could not be installed. Please send us the lines above."
+  fi
+  .venv/bin/python scripts/get_gemma.py "$P" voice
+  export ASSISTANT_VOICE_DIR="$P/voice" ASSISTANT_VOICE_BASE_DIR="$P/voice-base"
+  export HF_HUB_OFFLINE=1  # everything is here already, so the voice asks no outside service for anything
+fi
 
 server=$(find "$P/llama" -name llama-server -type f | head -1)
 mkdir -p "$P/bin"
@@ -87,12 +103,13 @@ busy() { .venv/bin/python -c "import socket, sys; s = socket.socket(); sys.exit(
 if busy 8766; then stop "Gemma is already running, so the assistant is probably open in another window. Close that one first."; fi
 port=8000; while busy "$port"; do port=$((port + 1)); done
 export ASSISTANT_GEMMA_DIR="$P/app" ASSISTANT_ADVICE_FILE="$P/advice.py" ASSISTANT_DOCUMENTS="$P/documents.json"
-echo "Starting Gemma. This can take a minute or two the first time."
+echo "Starting Gemma${ASSISTANT_VOICE_DIR:+ and the voice}. This can take a few minutes the first time."
 (
-  for _ in $(seq 300); do
+  for _ in $(seq 900); do
     if curl -s --noproxy '*' -o /dev/null "http://localhost:$port/api/demo"; then
       echo; echo "Ready: http://localhost:$port    To stop it, press Control and C in this window."
       echo "The first question is slow, because Gemma first reads the list of answers."
+      [ -z "${ASSISTANT_VOICE_DIR:-}" ] || echo "Tap the button under a reply to hear it. The voice needs about a minute or more for each reply."
       if [ "$(uname -s)" = Darwin ]; then open "http://localhost:$port"; fi
       break
     fi

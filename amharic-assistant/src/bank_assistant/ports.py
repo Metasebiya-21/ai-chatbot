@@ -77,6 +77,14 @@ class DocumentGrader(Protocol):
 
     def fits(self, question: str, document: Document) -> float: ...
 
+    def named(self, question: str) -> Document | None:
+        """The document whose title, or a listed way to ask for it, is exactly what the customer wrote."""
+        ...
+
+    def about_service(self, question: str) -> bool:
+        """True when the customer asks about the bank or its app, so only the documents may answer."""
+        ...
+
 
 class SpeechToText(Protocol):
     def transcribe(self, wav: bytes) -> Transcript: ...

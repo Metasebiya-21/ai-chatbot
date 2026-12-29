@@ -27,6 +27,9 @@ ANSWER_MARGIN = 0.85    # and the runner-up must score below this share of it
 FITS = 0.65             # grader A: how likely the chosen document answers the question
 UNRELATED = 0.05        # below this the documents have nothing to do with it, whatever words they share
 MISSES_BEFORE_HANDOFF = 2
+# "send", "pay", "transfer", "I want to". Then the words that make it a question after all.
+ORDER = re.compile(r"(?:^|\s)(?:ላክ|ላኪ|ላኩ|ክፈል|ክፈይ|ክፈሉ|አስተላልፍ|አስተላልፊ|አዛውር|አዘዋውር|አስገባ|ሙላ)(?:ልኝ|ልን|ለት|ላት|ው|ት|\b)|እፈልጋለሁ|ልትረዳኝ|እርዳታ|ፈልጌ|እፈልግ")
+ASKS = re.compile(r"እንዴት|ይቻላል|እችላለሁ|ለምን|ምንድን|ይቆረጣል")
 
 
 class Assistant:
@@ -73,13 +76,28 @@ class Assistant:
         Balances, quoted documents, refusals and the handoff to staff always stay as the rules wrote them.
         """
         talking, session.talking = session.talking, False
+        if ruled.kind is ReplyKind.UNSURE and not (talking and len(tokens(text)) <= 3) and self._about_service(text, trace):
+            return ruled  # titles to tap, or "no answer in the bank's documents": never the model's own knowledge
         gives_way = self._gives_way(session, ruled, talking, text)
         if (self._adviser and not talking and ruled.kind is ReplyKind.UNSURE and session.last_route is not Route.QUESTION
                 and not self._talker.works_out(text) and not self._fitting(trace) and (advice := self._advice(session, text, trace))
                 and (gives_way or advice.kind is ReplyKind.CHAT)):  # titles to tap are better than "no advice"
-            session.offered = ()
+            # The closest documents stay one tap away, in case the question was about the bank after all.
+            session.offered = session.offered[:2] if self._grader and advice.kind is ReplyKind.CHAT else ()
+            advice.options = (*_choices(session.offered), *advice.options)
             return advice
         return self._talk(session, text, ruled, trace) if gives_way else ruled
+
+    def _about_service(self, text: str, trace: Trace) -> bool:
+        if not self._grader or self._talker.works_out(text):
+            return False
+        with trace.step("about") as d:
+            try:
+                service = self._grader.about_service(text)
+            except (OSError, RuntimeError, KeyError, ValueError):
+                service = False
+            d["found"] = "a question about the bank" if service else "something else"
+        return service
 
     @staticmethod
     def _fitting(trace: Trace) -> bool:
@@ -158,6 +176,10 @@ class Assistant:
             session.last_route = Route.QUESTION
             return self._answer(text, tapped, trace)
 
+        if self._grader and (named := self._grader.named(text)):
+            session.last_route = Route.QUESTION
+            return self._answer(text, named, trace)
+
         with trace.step("router") as d:
             routing = self._router.route(text)
             route, sure = routing.route, routing.confidence >= ROUTE_CONFIDENCE
@@ -168,6 +190,14 @@ class Assistant:
         previous, session.last_route = session.last_route, route if sure else None
         if sure and route is Route.BALANCE:
             return self._balance(session, text, trace)
+        if sure and self._grader and route in (Route.TRANSFER, Route.BILL) and not _orders(text) and not session.talking:
+            found, near = self._second_look(session, text, self._retriever.search(text, 3), trace)
+            if found:  # "can I pay for electricity here?" is a question, not a payment
+                session.last_route = Route.QUESTION
+                return self._answer(text, found, trace)
+            if near:
+                session.offered = near
+                return Reply(ReplyKind.UNSURE, replies.NOT_SURE, options=(*_choices(near), replies.SPECIALIST))
         if sure and route in replies.LATER:
             return self._later(session, text, route, trace)
         if sure and route is Route.HUMAN:
@@ -275,7 +305,7 @@ class Assistant:
             if fitting and picked[0] in [h.document for h in hits]:
                 d["verdict"] = "answer"
                 return picked[0], ()
-            near = tuple(dict.fromkeys((*(picked if graded and fitting else ()), *by_words)))[:3] if fit >= UNRELATED or not graded else ()
+            near = tuple(dict.fromkeys((*(picked if fitting else ()), *by_words)))[:3] if fit >= UNRELATED or not graded else ()
             d["verdict"] = "offer" if near else "nothing fits"
             return None, near
 
@@ -298,6 +328,11 @@ class Assistant:
         if help_:
             return Reply(ReplyKind.ANSWER, help_.text, source=help_)
         return Reply(ReplyKind.LATER, replies.LATER[route])
+
+
+def _orders(text: str) -> bool:
+    """The customer tells the assistant to pay or send, rather than asking how or whether it can be done."""
+    return bool(re.search(r"\d", text) or ORDER.search(text)) and not ASKS.search(text)
 
 
 def _choices(documents: tuple[Document, ...]) -> tuple[Option, ...]:

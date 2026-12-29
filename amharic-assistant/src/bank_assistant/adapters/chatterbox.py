@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import re
+import sys
 import threading
 from pathlib import Path
 
@@ -36,11 +37,15 @@ class ChatterboxVoice:
         spec = importlib.util.spec_from_file_location("amharic_tts", model_dir / "amharic_tts.py")
         loader = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(loader)
+        sys.modules.setdefault("spacy_pkuseg", None)  # used for Chinese only, and it downloads a model when it starts
         self._torch, self._aligner, self._doubled = torch, aligner, doubled or {}
         self._lock = threading.Lock()  # the model keeps state while it speaks
         self._tts = loader.load_amharic_tts("cuda" if torch.cuda.is_available() else "cpu", model_dir, base_dir)
         self._tts.model.prepare_conditionals(str(sample or model_dir / "demo" / "reference.wav"))
         s3gen = self._tts.model.s3gen
+        # These only listen to the sample, which is done. Letting go of them frees about 500 MB.
+        s3gen.tokenizer = torch.nn.Linear(1, 1, device=s3gen.device)  # the model reads its device from here
+        s3gen.speaker_encoder = None
         self._vocode = s3gen.inference
         s3gen.inference = self._remember_tokens
 

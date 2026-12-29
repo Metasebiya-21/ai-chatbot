@@ -47,6 +47,16 @@ def money(amount: Decimal, currency: str = "ETB") -> str:
 _PHONE = re.compile(r"(?<=በ)8000(?=\s+(?:ደው|ይደው))")
 
 
+# Codes to dial (*123#), the start of a phone number (+251), and example PINs are also said digit by digit.
+_CODE = re.compile(r"\*(\d+)#|\+(\d+)|(?<=እንደ )(\d{4})(?= ወይም \d{4})|(?<=\d{4} ወይም )(\d{4})")
+
+
+def _code(m: re.Match) -> str:
+    if m[1]:
+        return f"ኮከብ {digits(m[1])} መሰላል"
+    return f"ፕላስ {digits(m[2])}" if m[2] else digits(m[3] or m[4])
+
+
 def _number(m: re.Match) -> str:
     whole, _, part = m[0].replace(",", "").partition(".")
     return words(int(whole)) + (f" ነጥብ {digits(part)}" if part else "")
@@ -54,10 +64,10 @@ def _number(m: re.Match) -> str:
 
 def text(written: str) -> str:
     """Replace every number in a written sentence with words."""
-    out = _PHONE.sub(lambda m: digits(m[0]), written)
+    out = _PHONE.sub(lambda m: digits(m[0]), _CODE.sub(_code, written))
     out = re.sub(r"(\d{1,2}):(\d{2})", lambda m: words(int(m[1])) + ("" if m[2] == "00" else f" ሰዓት ከ{words(int(m[2]))} ደቂቃ"), out)
     out = re.sub(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", _number, out)
-    out = re.sub(r"[«»()]", "", out).replace("!", "።")
+    out = re.sub(r"[«»“”()]", "", out).replace("!", "።")
     return re.sub(r"\s+", " ", out).strip()
 
 

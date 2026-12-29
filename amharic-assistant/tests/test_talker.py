@@ -116,8 +116,8 @@ def test_advice_never_sees_a_transfer_or_a_bank_question():
 class Grader:
     """Stands in for the model's own search and grader A."""
 
-    def __init__(self, doc_id, fit, grades=True):
-        self.doc_id, self.fit, self.grades = doc_id, fit, grades
+    def __init__(self, doc_id, fit, grades=True, service=False):
+        self.doc_id, self.fit, self.grades, self.service = doc_id, fit, grades, service
 
     def __call__(self, documents):
         self.by_id = {d.doc_id: d for d in documents}
@@ -129,6 +129,41 @@ class Grader:
     def fits(self, question, document):
         assert self.fit is not None, "grader A was asked although it is off"
         return self.fit
+
+    def named(self, question):
+        return next((d for d in self.by_id.values() if d.title == question), None)
+
+    def about_service(self, question):
+        return self.service
+
+
+def test_a_question_about_the_bank_never_goes_to_the_model_or_the_advice():
+    for ask in ("ያላቀቅኩትን ሂሳብ መልሼ ማገናኘት", "የወዲዓ ሂሳብ ምንድን ነው"):
+        model, advice = StandIn(), Advice(FOUND)
+        reply = Chat(talker=model, adviser=advice, grader=Grader("home-loan", None, grades=False, service=True))(ask)
+        assert reply.kind is K.UNSURE and "የቤት" in reply.options[0].label
+        assert not model.heard and not advice.asked
+
+
+def test_advice_keeps_the_closest_documents_one_tap_away():
+    chat = Chat(talker=StandIn(), adviser=Advice(FOUND), grader=Grader("home-loan", None, grades=False))
+    reply = chat("ደሞዜ ቶሎ ያልቃል፣ እንዴት ልቆጥብ?")
+    assert reply.text == FOUND["text"] and "የቤት" in reply.options[0].label
+    assert chat(reply.options[0].say).source.doc_id == "home-loan"
+
+
+def test_the_title_of_a_document_is_answered_from_it():
+    chat = Chat(talker=StandIn(), grader=Grader("atm-limit", None, grades=False))
+    for document in chat.assistant._grader.by_id.values():
+        assert chat(document.title).source is document
+
+
+def test_a_question_about_paying_is_not_a_payment():
+    model = StandIn()
+    chat = Chat(talker=model, grader=Grader("home-loan", None, grades=False))
+    assert chat("የመብራት ሂሳብ በስልኬ መክፈል ይቻላል").kind is K.UNSURE and not model.heard
+    chat("ለአበበ 150 ብር ላክ")
+    assert model.heard
 
 
 def test_document_is_quoted_only_when_both_searches_and_grader_a_agree():

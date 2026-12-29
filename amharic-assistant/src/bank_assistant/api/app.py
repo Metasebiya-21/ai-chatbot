@@ -196,6 +196,7 @@ def _default_app() -> FastAPI:
     bank = DemoBank(data / "demo_bank.json")
     audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
     speech = _speech_from_env()
+    voice = _voice_from_env(speech)  # before the chat model: it needs twice its memory for a moment while it loads
     talker = _talker_from_env()
     documents = os.getenv("ASSISTANT_DOCUMENTS")
     adviser = grader = switches = None
@@ -205,11 +206,12 @@ def _default_app() -> FastAPI:
         adviser = SwitchedAdvice(advice.make(talker.complete, talker.judge), grader_a, grader_b)
         switches = {"advice": grader_a}
         if documents:  # the made-up documents are few, and the word search was tuned on them
-            grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge), grades=grader_a)
+            grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge), grades=grader_a,
+                             judge=talker.judge)
             switches = {"documents": grader_a, **switches}
     assistant = build_assistant(data, bank, audit, talker=talker, adviser=adviser, grader=grader,
                                 documents_file=Path(documents) if documents else None)
-    return create_app(assistant, bank, speech, _voice_from_env(speech), talker.close if talker else None,
+    return create_app(assistant, bank, speech, voice, talker.close if talker else None,
                       switches)
 
 

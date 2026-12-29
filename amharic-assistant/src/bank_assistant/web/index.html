@@ -188,18 +188,21 @@ function draw(r) {
 
 // ---------- reading aloud: one reply at a time, only when asked or when the box is ticked ----------
 let voiceOn = false, starters = null;
+const SILENCE = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
 const player = {
   audio: new Audio(), button: null, turn: 0,
   stop() { this.turn++; this.audio.pause(); if (this.button) { this.button.textContent = 'አዳምጥ'; this.button.setAttribute('aria-pressed', false); } this.button = null; },
+  // Safari plays sound only from a tap, and making the speech can take a minute. Silence played now keeps the player allowed.
+  unlock() { if (!this.audio.src) { this.audio.src = SILENCE; this.audio.play().catch(() => {}); } },
   async toggle(reply, button) {
     if (this.button === button) return this.stop();
-    this.stop(); const turn = this.turn; this.button = button;
+    this.stop(); this.unlock(); const turn = this.turn; this.button = button;
     button.setAttribute('aria-pressed', true); button.textContent = 'በመዘጋጀት ላይ…';
     try {
       reply.audio ??= URL.createObjectURL(await engine.speech(session, reply));  // asked for once, then kept
       if (turn !== this.turn) return;  // stopped, or another reply was chosen, while it was being made
       this.audio.src = reply.audio; button.textContent = 'አቁም'; this.audio.onended = () => this.stop(); await this.audio.play();
-    } catch { if (turn === this.turn) { this.stop(); $('note').textContent = 'This reply could not be read aloud.'; } }
+    } catch (e) { if (turn === this.turn) { this.stop(); $('note').textContent = e.name === 'NotAllowedError' ? 'The speech is ready. Tap the button again to hear it.' : 'This reply could not be read aloud.'; } }
   },
 };
 
@@ -228,7 +231,7 @@ async function login() {
 }
 $('form').onsubmit = e => { e.preventDefault(); send($('text').value); };
 $('customer').onchange = login;
-$('autoread').onchange = e => { if (!e.target.checked) player.stop(); };
+$('autoread').onchange = e => { if (e.target.checked) player.unlock(); else player.stop(); };
 const showTry = groups => { $('try').replaceChildren(); for (const [title, items] of groups) {
   const box = el('div'); for (const t of items) { const b = el('button', '', t); b.type = 'button'; b.lang = 'am'; b.onclick = () => send(t); box.append(b); }
   $('try').append(el('h3', '', title), box);

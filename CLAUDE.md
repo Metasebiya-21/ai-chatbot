@@ -30,7 +30,7 @@ uv run --no-sync pytest                                           # about 2 seco
 uv run --no-sync pytest tests/test_assistant.py -k balance        # a few tests
 ```
 
-`bash run.sh` runs it with Gemma on the CPU (Mac or Linux; [MAC.md](amharic-assistant/MAC.md)). It needs the private pack, which
+`bash run.sh` runs it with Gemma and the Chatterbox voice (always on) on the CPU (Mac or Linux; [MAC.md](amharic-assistant/MAC.md)). It needs the private pack, which
 it unpacks into `amharic-assistant/private/`. Git ignores that folder; never commit it. Gemma version 6 is the only language
 model in this repository; llama.cpp is just the program that runs it.
 

@@ -22,6 +22,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
+from bank_assistant.amharic import tokens
 from bank_assistant.models import Account, Card, Document, Talked
 from bank_assistant.ports import TalkerUnavailable
 
@@ -95,6 +96,23 @@ class GemmaTalker:
         talk.balance, talk.system, talk.last = birr, system, (0, "")  # the corrected copy reads these
 
 
+ABOUT = """What is this message to a bank's app about? Answer with one letter.
+A: the bank's app or services: how to do something in it, a card, PIN, code, account, transfer, payment, bill, statement, branch, fee, rate or limit
+B: advice on handling money: how to save, spend less, get out of debt, plan, start a business, or tell whether an offer is a fraud
+C: anything else: small talk, weather, feelings, general knowledge
+
+MESSAGE: ለልጄ የትምህርት ቤት ክፍያ በአፑ መክፈል ይቻላል
+ANSWER: A
+MESSAGE: ወር ሳይደርስ ብሬ ያልቃል ምን ላድርግ
+ANSWER: B
+MESSAGE: የይለፍ ቃሌን ረሳሁት
+ANSWER: A
+MESSAGE: ዛሬ በጣም ደክሞኛል
+ANSWER: C
+MESSAGE: {question}
+ANSWER:"""
+
+
 class SwitchedAdvice:
     """The advice file with either grader switched off. A grader that is off is never asked, and nothing is held back."""
 
@@ -121,15 +139,18 @@ class SwitchedAdvice:
 class GradedDocuments:
     """The advice file's search and grader A, used on the bank's documents."""
 
-    def __init__(self, make: Callable[[Path], object], documents: list[Document], grades: bool = True) -> None:
+    def __init__(self, make: Callable[[Path], object], documents: list[Document], grades: bool = True,
+                 judge: Callable[[str], dict[str, float]] | None = None) -> None:
         self.grades = grades
         self._documents = {d.doc_id: d for d in documents if d.access == "public"}
+        self._names = {" ".join(tokens(n)): d for d in self._documents.values() for n in (*d.asked_as, d.title)}
         entries = [{"id": d.doc_id, "title": d.title, "text": d.text, "asked_as": list(d.asked_as) or [d.title],
                     "word_for_word": True} for d in self._documents.values()]
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "entries.json"
             file.write_text(json.dumps({"entries": entries}, ensure_ascii=False), encoding="utf-8")
             self._graders = make(file)
+        self._judge = judge
         # Reading the list of titles takes about 25 seconds without a GPU, so do it before the first customer asks.
         threading.Thread(target=self._warm_up, daemon=True).start()
 
@@ -142,3 +163,13 @@ class GradedDocuments:
 
     def fits(self, question: str, document: Document) -> float:
         return self._graders.grade_a(question, {"title": document.title, "text": document.text})
+
+    def named(self, question: str) -> Document | None:
+        return self._names.get(" ".join(tokens(question)))
+
+    def about_service(self, question: str) -> bool:
+        if self._judge is None:
+            return False
+        said = self._judge(ABOUT.format(question=question))
+        a, b, c = (sum(p for word, p in said.items() if word.strip() == letter) for letter in "ABC")
+        return a > max(b, c)
