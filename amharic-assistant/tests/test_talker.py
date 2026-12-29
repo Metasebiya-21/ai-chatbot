@@ -115,8 +115,8 @@ def test_advice_never_sees_a_transfer_or_a_bank_question():
 class Grader:
     """Stands in for the model's own search and grader A."""
 
-    def __init__(self, doc_id, fit):
-        self.doc_id, self.fit = doc_id, fit
+    def __init__(self, doc_id, fit, grades=True):
+        self.doc_id, self.fit, self.grades = doc_id, fit, grades
 
     def __call__(self, documents):
         self.by_id = {d.doc_id: d for d in documents}
@@ -126,6 +126,7 @@ class Grader:
         return [self.by_id[self.doc_id]]
 
     def fits(self, question, document):
+        assert self.grades, "grader A was asked although it is off"
         return self.fit
 
 
@@ -153,3 +154,43 @@ def test_a_sum_goes_to_the_model_and_not_to_the_advice():
     model.works_out = lambda text: True
     Chat(talker=model, adviser=advice)("ደሞዜ ቶሎ ያልቃል፣ እንዴት ልቆጥብ?")
     assert model.heard and not advice.asked
+
+
+def test_with_grader_a_off_both_searches_must_still_agree():
+    ask = "ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?"
+    assert Chat(grader=Grader("atm-limit", None, grades=False))(ask).source.doc_id == "atm-limit"
+    assert Chat(grader=Grader("home-loan", None, grades=False))(ask).kind is K.UNSURE
+
+
+class Entries:
+    """Stands in for the advice file: grader A and B both say no when asked."""
+
+    grade_a = grade_b = staticmethod(lambda *_: 0.0)
+
+    def is_advice(self, question):
+        return 0.0 if question == "ሰላም" else 1.0
+
+    def advise(self, question):
+        if not self.grade_a(question, {}):
+            return {"text": None, "grader_a": "no entry fits", "grader_b": "not run"}
+        return {"text": "ከሞዴሉ" if self.grade_b(question, {}, "") else "ከጽሑፉ", "grader_a": "fits", "grader_b": "ran"}
+
+
+def test_each_grader_has_its_own_switch():
+    from bank_assistant.adapters.gemma import SwitchedAdvice
+    assert SwitchedAdvice(Entries(), True, True).advise("ልቆጥብ?")["text"] is None
+    assert SwitchedAdvice(Entries(), True, False).advise("ልቆጥብ?")["text"] is None
+    assert SwitchedAdvice(Entries(), False, True).advise("ልቆጥብ?")["text"] == "ከጽሑፉ"
+    both_off = SwitchedAdvice(Entries(), False, False)
+    assert both_off.advise("ልቆጥብ?") == {"text": "ከሞዴሉ", "grader_a": "off", "grader_b": "off"}
+    assert both_off.advise("ሰላም") is None
+
+
+def test_a_switch_overrides_the_default(monkeypatch):
+    from bank_assistant.api.app import _switched_on
+    monkeypatch.delenv("ASSISTANT_GRADER_A", raising=False)
+    assert not _switched_on("ASSISTANT_GRADER_A", "off") and _switched_on("ASSISTANT_GRADER_A", "on")
+    monkeypatch.setenv("ASSISTANT_GRADER_A", "on")
+    assert _switched_on("ASSISTANT_GRADER_A", "off")
+    monkeypatch.setenv("ASSISTANT_GRADER_A", "off")
+    assert not _switched_on("ASSISTANT_GRADER_A", "on")

@@ -84,7 +84,7 @@ class Assistant:
     @staticmethod
     def _fitting(trace: Trace) -> bool:
         """Grader A found a bank document that fits, so its title is offered rather than general advice."""
-        return any(s["step"] == "grader A" and s["fits"] >= FITS for s in trace.steps)
+        return any(s.get("fits", 0) >= FITS for s in trace.steps)
 
     def _talk(self, session: Session, text: str, ruled: Reply, trace: Trace) -> Reply:
         with trace.step("chat model") as d:
@@ -180,7 +180,7 @@ class Assistant:
         if found.kind is ReplyKind.ANSWER:
             session.last_route = Route.QUESTION
             return found
-        if sure and route is Route.OTHER and not (self._grader and found.text == replies.NOT_SURE):
+        if sure and route is Route.OTHER and not (self._grader and self._grader.grades and found.text == replies.NOT_SURE):
             return Reply(ReplyKind.UNSURE, replies.OFF_TOPIC, options=self.start)
         if not sure and routing.route is Route.BALANCE:
             session.last_route = previous
@@ -249,24 +249,28 @@ class Assistant:
                      prefer: Document | None = None) -> tuple[Document | None, tuple[Document, ...]]:
         """The document to quote, or the ones worth offering.
 
-        Quoted only when the word search and the model agree on it and grader A says that it fits.
+        Quoted only when the word search and the model agree on it and grader A, if it is on, says that it fits.
         """
-        with trace.step("grader A") as d:
+        graded = self._grader.grades
+        with trace.step("grader A" if graded else "search by meaning") as d:
             try:
                 picked = self._grader.find(text)[:2]
-                fit = self._grader.fits(text, picked[0]) if picked else 0.0
+                fit = self._grader.fits(text, picked[0]) if picked and graded else 0.0
             except (OSError, RuntimeError, KeyError, ValueError):
                 d["result"] = "failed"
                 picked, fit = [], 0.0
-            d.update(picked=[p.doc_id for p in picked], fits=round(fit, 2))
+            d["picked"] = [p.doc_id for p in picked]
+            if graded:
+                d["fits"] = round(fit, 2)
+            fitting = bool(picked) and (fit >= FITS or not graded)
             if prefer in picked:  # how to block a card comes before how to replace it
                 d["verdict"] = "answer"
                 return prefer, ()
             by_words = [h.document for h in hits if h.score >= CHOICE_SCORE]
-            if fit >= FITS and picked[0] in [h.document for h in hits]:
+            if fitting and picked[0] in [h.document for h in hits]:
                 d["verdict"] = "answer"
                 return picked[0], ()
-            near = tuple(dict.fromkeys((*(picked if fit >= FITS else ()), *by_words)))[:3] if fit >= UNRELATED else ()
+            near = tuple(dict.fromkeys((*(picked if graded and fitting else ()), *by_words)))[:3] if fit >= UNRELATED or not graded else ()
             d["verdict"] = "offer" if near else "nothing fits"
             return None, near
 

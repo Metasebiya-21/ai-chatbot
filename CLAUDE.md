@@ -60,6 +60,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_VOICE_SAMPLE` | WAV of the speaker to imitate, recorded with their consent. Default: the sample shipped with the model |
 | `ASSISTANT_GEMMA_DIR` | Folder holding the chat model's `brain` package. Needs `llama-server` on PATH. The model is private: never commit it, its instructions or its test questions |
 | `ASSISTANT_ADVICE_FILE` | Python file with the advice entries and the two graders: `make(complete, judge)` and `Advice(complete, judge, entries)`. Only used together with the chat model |
+| `ASSISTANT_GRADER_A`, `ASSISTANT_GRADER_B` | `on` or `off`. **By default A is off and B is on** (decided for the demo). Keep the code of both |
 | `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
 
@@ -91,16 +92,17 @@ transfers, bills and messages the rules could not place. Balances, quoted docume
 any question that a document is near stay with the rules, because the model made up a bank service when asked about one.
 It can fill in a request as a `Card` to look at; nothing can send it.
 
-With `ASSISTANT_ADVICE_FILE` two graders run on plain Gemma (add-on off):
+With `ASSISTANT_ADVICE_FILE`, money advice is written from the closest entry, and with `ASSISTANT_DOCUMENTS` the model also
+picks a document from the titles (`_second_look`). That document is quoted only if it is also in the word search's top 3.
 
-- **Grader A, retrieval.** `_second_look` has the model pick a document from the titles and score whether it answers the
-  question. The document is quoted only if it is also in the word search's top 3 and scores `FITS` (0.65). Otherwise
-  titles are offered, or nothing when the score is under `UNRELATED` (0.05).
-- **Grader B, answer.** Money advice is written from one entry. If the answer adds or changes something, the entry's own
-  words are shown. With no fitting entry the assistant says it has no approved advice.
+Two graders can check this on plain Gemma (add-on off). Each has its own switch; A is off and B is on by default:
+
+- **Grader A, retrieval.** Scores whether the chosen document or entry answers the question. A document must reach `FITS`
+  (0.65); under `UNRELATED` (0.05) no titles are offered. With no fitting entry the assistant says it has no approved advice.
+- **Grader B, answer.** If the written advice adds or changes something, the entry's own words are shown.
 
 Words that suggest the customer may be in danger go to the chat model's fixed reply before anything else.
-A question takes about 5 seconds and advice 15 to 30 without a GPU.
+A question takes about 1 second and advice about 10 without a GPU; with the graders on, about 5 and 15 to 30.
 
 The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.6, `ANSWER_SCORE` 0.25,
 `CHOICE_SCORE` 0.1, `ANSWER_MARGIN` 0.85.

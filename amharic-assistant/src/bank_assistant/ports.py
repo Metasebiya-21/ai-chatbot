@@ -64,7 +64,12 @@ class Adviser(Protocol):
 
 
 class DocumentGrader(Protocol):
-    """Optional second look at the documents by the chat model: find picks by meaning, fits is grader A."""
+    """Optional second look at the documents by the chat model: find picks by meaning, fits is grader A.
+
+    grades is False when grader A is switched off. find is then still used, and fits is not.
+    """
+
+    grades: bool
 
     def find(self, question: str) -> list[Document]: ...
 

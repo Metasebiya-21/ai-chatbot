@@ -108,6 +108,10 @@ def _advice_module(talker):
     return module
 
 
+def _switched_on(name: str, default: str) -> bool:
+    return os.getenv(name, default).strip().lower() in ("on", "1", "true", "yes")
+
+
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
                voice: TextToSpeech | None = None, on_stop: Callable[[], None] | None = None) -> FastAPI:
     @asynccontextmanager
@@ -189,10 +193,11 @@ def _default_app() -> FastAPI:
     documents = os.getenv("ASSISTANT_DOCUMENTS")
     adviser = grader = None
     if advice := _advice_module(talker):
-        from bank_assistant.adapters.gemma import GradedDocuments
-        adviser = advice.make(talker.complete, talker.judge)
+        from bank_assistant.adapters.gemma import GradedDocuments, SwitchedAdvice
+        grader_a, grader_b = _switched_on("ASSISTANT_GRADER_A", "off"), _switched_on("ASSISTANT_GRADER_B", "on")
+        adviser = SwitchedAdvice(advice.make(talker.complete, talker.judge), grader_a, grader_b)
         if documents:  # the made-up documents are few, and the word search was tuned on them
-            grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge))
+            grader = partial(GradedDocuments, partial(advice.Advice, talker.complete, talker.judge), grades=grader_a)
     assistant = build_assistant(data, bank, audit, talker=talker, adviser=adviser, grader=grader,
                                 documents_file=Path(documents) if documents else None)
     return create_app(assistant, bank, speech, _voice_from_env(speech), talker.close if talker else None)

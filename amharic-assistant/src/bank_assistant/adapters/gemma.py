@@ -94,10 +94,33 @@ class GemmaTalker:
         talk.balance, talk.system, talk.last = birr, system, (0, "")  # the corrected copy reads these
 
 
+class SwitchedAdvice:
+    """The advice file with either grader switched off. A grader that is off is never asked, and nothing is held back."""
+
+    def __init__(self, advice, grader_a: bool, grader_b: bool) -> None:
+        self._advice, self._grader_a, self._grader_b = advice, grader_a, grader_b
+        if not grader_a:
+            advice.grade_a = lambda question, entry: 1.0
+        if not grader_b:
+            advice.grade_b = lambda question, entry, answer: 1.0
+
+    def advise(self, question: str) -> dict | None:
+        # Grader A also kept greetings and the weather away from the entries, so ask first what the message is about.
+        if not self._grader_a and self._advice.is_advice(question) < 0.5:
+            return None
+        found = self._advice.advise(question)
+        if found and not self._grader_a:
+            found["grader_a"] = "off"
+        if found and not self._grader_b:
+            found["grader_b"] = "off"
+        return found
+
+
 class GradedDocuments:
     """The advice file's search and grader A, used on the bank's documents."""
 
-    def __init__(self, make: Callable[[Path], object], documents: list[Document]) -> None:
+    def __init__(self, make: Callable[[Path], object], documents: list[Document], grades: bool = True) -> None:
+        self.grades = grades
         self._documents = {d.doc_id: d for d in documents if d.access == "public"}
         entries = [{"id": d.doc_id, "title": d.title, "text": d.text, "asked_as": list(d.asked_as) or [d.title],
                     "word_for_word": True} for d in self._documents.values()]

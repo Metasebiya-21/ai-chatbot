@@ -82,12 +82,17 @@ turns. It fills in a request as a card to look at, and no code can send it. Bala
 cards, spending and any question that a document is near stay with the rules. If the model fails, the fixed reply is used.
 Its own replies are not checked against a document, so they can be wrong.
 
-**Two graders** can be added with an advice file. Both ask the same model with its add-on switched off:
+**Advice and a second search** can be added with an advice file. Money advice is worded from the closest entry. The model
+also picks a document from the list of titles, which is quoted only if the word search ranked it in its top 3; otherwise
+titles are offered to tap.
 
-- **Grader A checks retrieval.** The model picks a document from the list of titles, then scores whether it answers the
-  question. It is quoted only if the word search also ranked it in its top 3; otherwise its title is offered to tap.
-- **Grader B checks the answer.** Money advice is worded from one entry. If the wording adds or changes something, the
-  entry itself is shown instead. When no entry fits, the assistant says it has no approved advice.
+**Two graders** can check this. Each has its own switch (`ASSISTANT_GRADER_A`, off by default, and
+`ASSISTANT_GRADER_B`, on by default). They ask the same model with its add-on switched off:
+
+- **Grader A checks retrieval.** It scores whether the chosen document or entry answers the question. When no entry fits,
+  the assistant says it has no approved advice.
+- **Grader B checks the answer.** If the wording adds or changes something, the entry itself is shown instead. It
+  does not notice that the entry is the wrong one for the question; that is grader A's job.
 
 An LLM could also word the document answers. It would replace `PassageWriter` behind the `AnswerWriter` port. The
 assistant already rejects any answer with a number that is not in the document.
