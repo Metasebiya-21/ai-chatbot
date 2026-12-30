@@ -23,7 +23,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
-from bank_assistant import facts, replies
+from bank_assistant import facts, replies, turns
 from bank_assistant.amharic import fold, heard_digits, hide, mostly_number, names_secret, said_number, spaced_numbers, spells_number, tokens
 from bank_assistant.flows import A_PHONE, BANK_ACCOUNT, NUMBER, OTHER, OWN, PHONE, WALLET, WAY, Reading, Task
 from bank_assistant.models import Account, Card, Document, Route, Talked
@@ -166,6 +166,9 @@ NAME = re.compile(r"(?:^|\s)ስሜ(?=\s)(?!.*[?？])")
 ABOUT_ME = re.compile(r"ነኝ|አለኝ|አሉኝ|(?:^|\s)[ለከየ]?(?:ልጄ|ልጆቼ|እህቴ|ወንድሜ|እናቴ|አባቴ|ባለቤቴ|ባሌ|ሚስቴ|ጓደኛዬ|ደሞዜ|ሥራዬ|ስራዬ)|እፈልጋለሁ|ልገዛ|ለመግዛት")
 
 
+PARTS = 5  # a customer's instructions are read ahead in this many steps
+
+
 class GemmaTalker:
     def __init__(self, folder: Path, search_chat: bool = True) -> None:
         self._search_chat = search_chat  # whether a question about the chat also sees its closest earlier messages
@@ -177,7 +180,9 @@ class GemmaTalker:
         self._memory = threading.Lock()  # for _talks. Never held while the model works, so a fixed reply does not wait for it
         self._server = self._chat.start()
         self.slots, self.model_id = self._about_server()
-        self._chat.model = self._model  # the same request as the private code makes, but in the add-on's own slot
+        # The same request as the private code makes, but in the add-on's own slot. Version 7 first puts marks in place of numbers and
+        # then calls "written"; version 6 has only "model".
+        setattr(self._chat, "written" if hasattr(self._chat, "written") else "model", self._model)
         self._news, self._newest = threading.Event(), 0.0
         threading.Thread(target=self._compact, daemon=True).start()
 
@@ -266,13 +271,23 @@ class GemmaTalker:
 
     def warm_up(self) -> None:
         """Read the long instructions once, so that no customer waits for it."""
-        system = self._chat.system(self._chat.SERVICES, "balance ")
+        system = self._chat.system(self._services(), "balance ")
         self._ask([{"role": "system", "content": system}, {"role": "user", "content": "ሰላም"}], 1, self._chat.STRENGTH)
         self.complete([{"role": "user", "content": READ.format(context="", text="ሰላም")}], 1, scale=0)
         self.kind("ሰላም")
         self.guess("ሰላም")
         self.complete([{"role": "user", "content": RESOLVE.format(chat="", text="ሰላም")}], 1, scale=0)
         self.complete(facts.request([], ["ሰላም"]), 1, scale=0)
+
+    def prepare(self, accounts: list[Account]) -> None:
+        """Read this customer's instructions before they write. The balance stands in the middle of them, so all that comes
+        after it is new for every customer, about 9 seconds without a GPU. In parts, so that a message never waits for all of it."""
+        _, system = self._instructions(accounts)
+        for part in range(1, PARTS + 1):
+            if turns.busy():  # the message itself is more important
+                return
+            text = system[:len(system) * part // PARTS]
+            self._ask([{"role": "system", "content": text}, {"role": "user", "content": "ሰላም"}], 1, self._chat.STRENGTH)
 
     def read(self, text: str, task: Task | None) -> Reading | None:
         reading = self._details(text, task)
@@ -556,17 +571,18 @@ class GemmaTalker:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{self._chat.PORT}/props", timeout=30) as r:
                 props = json.load(r)
-            return int(props.get("total_slots", 1)), f"{props.get('model_path')} {props.get('build_info')}"
+            model = Path(props.get("model_path") or "").resolve()  # versions 6 and 7 use one file, and a newer file has another size
+            return int(props.get("total_slots", 1)), f"{model.name} {model.stat().st_size if model.is_file() else 0} {props.get('build_info')}"
         except (OSError, ValueError):
             return 1, ""
 
-    def slot(self, slot: int, action: str, name: str) -> bool:
-        """Save what a slot has read to the disk, or load it again. False when the server was not given a folder for it."""
+    def slot(self, slot: int, action: str, name: str, at_least: int = 1) -> bool:
+        """Save what a slot has read to the disk, or load it again. False when that did not work, or only for a few word pieces."""
         request = urllib.request.Request(f"http://127.0.0.1:{self._chat.PORT}/slots/{slot}?action={action}",
                                          json.dumps({"filename": name}).encode(), {"Content-Type": "application/json"})
         try:
             with self._lock, urllib.request.urlopen(request, timeout=300) as r:
-                return bool(json.load(r).get("n_restored" if action == "restore" else "n_saved"))
+                return json.load(r).get("n_restored" if action == "restore" else "n_saved", 0) >= at_least
         except (OSError, ValueError):
             return False
 
@@ -618,13 +634,20 @@ class GemmaTalker:
         self._server.terminate()
 
     def _tell_balance(self, talk, accounts: list[Account]) -> None:
+        birr, system = self._instructions(accounts)
+        self._chat.BALANCE, self._chat.SYSTEM = birr, system  # version 6 as first shared reads these
+        talk.balance, talk.system, talk.last = birr, system, (0, "")  # the corrected copy reads these
+
+    def _instructions(self, accounts: list[Account]) -> tuple[int, str]:
         """Only the first active account's whole birr, from the bank. No other bank fact is given."""
         first = next((a for a in accounts if a.status == "active" and a.currency == "ETB"), None)
         birr = int(max(first.available, Decimal(0))) if first else 0
         data = f"balance {self._chat.money.words(birr)} ብር" if first else "none"
-        system = self._chat.system(self._chat.SERVICES, data)
-        self._chat.BALANCE, self._chat.SYSTEM = birr, system  # version 6 as first shared reads these
-        talk.balance, talk.system, talk.last = birr, system, (0, "")  # the corrected copy reads these
+        return birr, self._chat.system(self._services(), data)
+
+    def _services(self) -> list:
+        """The list of services that the version was trained with. Version 7 has a shorter one than its code can check."""
+        return getattr(self._chat, "SHORT", self._chat.SERVICES)
 
 
 ANSWER = ("You are an Amharic bank assistant. Answer the customer's question only from the TEXT, in one or two short Amharic "

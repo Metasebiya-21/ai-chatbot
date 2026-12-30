@@ -49,7 +49,10 @@ def test_a_question_about_the_other_product_is_never_answered_with_the_apps_fact
     a = chat.assistant
     a.names, a.about_product, a._retriever = NAMES, (wallet,), Bm25Retriever([wallet, app])
     a._grader = SimpleNamespace(answers=lambda q, d: holds, named=lambda q: None, grades=False, checks_answer=False)
+    asked = []
+    a.expert = SimpleNamespace(explain=lambda session, text: asked.append(text))
     reply = chat("NBE Birr ላይ የቀን ገደብ አለ?")
+    assert not asked  # an explanation beside the question would hide that there is no approved information
     assert reply.kind.value == kind and (reply.source == wallet if holds else "ንጋት ብር" in reply.text and reply.source is None)
 
 

@@ -118,7 +118,7 @@ export function makeAssistant(core) {
   const Z = Object.fromEntries(Object.entries(core.scams).map(([k, v]) => [k, new RegExp(v)]));
   const scam = text => {
     const t = fold(text), has = k => Z[k].test(t);
-    return (has('WANTED') && (has('STRANGER') || (has('BAIT') && !has('KNOWN')))) || (has('SUM') && ((has('MET') && (has('BAIT') || has('NEED'))) || (has('FIANCE') && has('PARCEL'))));
+    return has('CODE') || (has('WANTED') && (has('STRANGER') || (has('BAIT') && !has('KNOWN')))) || (has('SUM') && ((has('MET') && (has('BAIT') || has('NEED'))) || (has('FIANCE') && has('PARCEL'))));
   };
   function decide(s, text, trace) {
     const guard = {step: 'guard'}; trace.push(guard);

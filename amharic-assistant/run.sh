@@ -3,7 +3,10 @@
 # Nothing a customer writes or says leaves it.
 #
 #   bash run.sh                 the first time it finds gemma-pack.zip in Downloads, then downloads about 6.5 GB
-#   bash run.sh path/to/zip     when the pack is somewhere else, or to put in a newer one
+#   bash run.sh path/to/zip     when the pack is somewhere else
+#   ASSISTANT_GEMMA=6 bash run.sh     with Gemma version 6 instead of 7
+#
+# A newer gemma-pack.zip in Downloads is put in by itself.
 #
 # Everything it adds goes into private/ and .venv/ in this folder. Git ignores both.
 set -euo pipefail
@@ -23,7 +26,7 @@ take() {  # copies the pack from a zip or a folder into private/, also when it i
   local in="$P/incoming" from="$1" found inner n
   rm -rf "$in"; mkdir -p "$in"
   if [ -f "$from" ]; then
-    unzip -qo "$from" -d "$in/0" || stop "$from could not be unpacked. It is $(wc -c < "$from" | tr -d ' ') bytes and should be about 126 million. Download it again, or allow Terminal to open the Downloads folder if macOS asks."
+    unzip -qo "$from" -d "$in/0" || stop "$from could not be unpacked. It is $(wc -c < "$from" | tr -d ' ') bytes. Download it again, or allow Terminal to open the Downloads folder if macOS asks."
     from="$in/0"
   fi
   for n in 1 2 3; do
@@ -48,6 +51,9 @@ elif ! complete "$P"; then  # no path given: use the newest gemma-pack in Downlo
   newest=$(ls -td "$HOME"/Downloads/*gemma-pack* 2>/dev/null | head -1 || true)
   [ -n "$newest" ] || stop "the private files are not here yet, and there is no gemma-pack in Downloads. Download gemma-pack.zip, then run: bash run.sh"
   take "$newest"
+else
+  newest=$(ls -td "$HOME"/Downloads/*gemma-pack* 2>/dev/null | head -1 || true)
+  if [ -n "$newest" ] && [ "$newest" -nt "$P/model.json" ]; then take "$newest"; touch "$P/model.json" "$P/advice.py"; fi
 fi
 
 # The bank's answers as ready speech come with the pack, or in a small file of their own for those who have an older pack.
@@ -98,7 +104,8 @@ echo "Memory: $((memory / 1024)) GB, about $((free / 1024)) GB free. Disk: $((di
 [ "$memory" -ge 7500 ] || stop "Gemma needs a computer with at least 8 GB of memory."
 if [ "$free" -lt 10000 ]; then echo "Memory is short: Gemma, the microphone and the voice together use about 10 GB. It still starts, but close other apps and browser tabs, or it will be slow."; fi
 needed=1000
-[ -f "$P/app/brain/gemma-amharic.gguf" ] || needed=$((needed + 3000))
+# The model file is there already only if it has the size that the pack asks for. An older one is made into the new one, beside it.
+if [ ! -f "$P/app/brain/gemma-amharic.gguf" ] || ! grep -q "\"size\": $(wc -c < "$P/app/brain/gemma-amharic.gguf" | tr -d ' ')," "$P/model.json"; then needed=$((needed + 2500)); fi
 [ -f "$P/voice-base/t3_mtl23ls_v3.safetensors" ] || needed=$((needed + 5000))
 [ -f "$P/scribe/encoder.onnx.data" ] || needed=$((needed + 500))
 for part in "$P/gemma.part" "$P"/scribe/*.part "$P"/voice/*/*.part "$P"/voice-base/*; do  # what has already arrived needs no more space
@@ -160,10 +167,15 @@ chmod +x "$P/bin/llama-server"
 busy() { .venv/bin/python -c "import socket, sys; s = socket.socket(); sys.exit(s.connect_ex(('127.0.0.1', $1)) != 0)"; }
 if busy 8766; then stop "Gemma is already running, so the assistant is probably open in another window. Close that one first."; fi
 port=8000; while busy "$port"; do port=$((port + 1)); done
-export ASSISTANT_GEMMA_DIR="$P/app" ASSISTANT_ADVICE_FILE="$P/advice.py" ASSISTANT_DOCUMENTS="$P/documents.json"
+# Versions 6 and 7 are two small add-ons to one model file, so both are here and one is loaded.
+app="$P/app"; version=7
+if [ "${ASSISTANT_GEMMA:-7}" = 6 ] && [ -d "$P/app6/brain" ]; then app="$P/app6"; version=6; ln -sf ../../app/brain/gemma-amharic.gguf "$app/brain/gemma-amharic.gguf"; fi
+if [ ! -d "$P/app6" ]; then version="6, because the pack is an older one. Version 7 needs the new gemma-pack.zip in Downloads"; fi
+export ASSISTANT_GEMMA_DIR="$app" ASSISTANT_ADVICE_FILE="$P/advice.py" ASSISTANT_DOCUMENTS="$P/documents.json"
 if [ -f "$P/banks.json" ]; then export ASSISTANT_BANKS="$P/banks.json"; fi  # other banks, and how long account numbers usually are
 if [ -f "$P/names.json" ]; then export ASSISTANT_NAMES="$P/names.json"; fi  # what the bank and its app are called
 both="${ASSISTANT_VOICE_DIR:+ and the voice}"; [ -z "${ASSISTANT_VOICE_READY:-}" ] || both=""
+echo "Gemma version $version."
 echo "Starting Gemma$both. This can take a few minutes the first time."
 (
   for _ in $(seq 900); do

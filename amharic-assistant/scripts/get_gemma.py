@@ -6,7 +6,7 @@ get_voice.py uses the lists below for Addis Scribe and the Chatterbox voice.
 
 The private folder holds model.json: the pieces of the model file, in order. A few come from model-start.bin beside it
 and the rest are byte ranges of the public Gemma file, so 2.3 GB is downloaded instead of 5. An interrupted download
-carries on where it stopped.
+carries on where it stopped. The model file of an earlier version ends with the same bytes, so those are copied from it.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -106,6 +107,10 @@ def get_model(folder: Path) -> None:
     if model.exists() and model.stat().st_size == recipe["size"]:
         return
     part, have = folder / "gemma.part", 0
+    *_, tail = recipe["pieces"][-1]
+    if model.exists() and model.stat().st_size > tail:
+        build_from(model, folder, recipe, part)
+        return
     size = part.stat().st_size if part.exists() else 0
     print(f"Downloading Gemma: {(recipe['size'] - size) / 1e9:.1f} GB to go, once only", flush=True)
     with open(folder / "model-start.bin", "rb") as own:
@@ -126,6 +131,31 @@ def get_model(folder: Path) -> None:
         part.unlink()
         sys.exit("The Gemma download is damaged. Please run the same command again.")
     part.rename(model)
+
+
+def build_from(older: Path, folder: Path, recipe: dict, part: Path) -> None:
+    """The large last piece from the older model, the small ones from the pack and the public file."""
+    print("Making the new version of Gemma from the one that is here", flush=True)
+    part.unlink(missing_ok=True)
+    *small, (_, _, tail) = recipe["pieces"]
+    with open(folder / "model-start.bin", "rb") as own, open(older, "rb") as old:
+        for kind, start, length in small:
+            if kind == "pack":
+                own.seek(start)
+                with open(part, "ab") as f:
+                    f.write(own.read(length))
+            else:
+                curl(recipe["url"], part, start, start + length - 1)
+        old.seek(-tail, 2)
+        with open(part, "ab") as f:
+            shutil.copyfileobj(old, f, 1 << 24)
+    whole = sha256(part) == recipe["sha256"]
+    if whole:
+        part.replace(older)
+    else:  # not the file it seemed to be: download everything instead
+        part.unlink()
+        older.unlink()
+        get_model(folder)
 
 
 def get_files(folder: Path, files: list[tuple]) -> None:

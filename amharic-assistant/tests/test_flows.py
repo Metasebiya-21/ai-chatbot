@@ -277,8 +277,22 @@ def test_a_customer_who_says_their_name_is_greeted(text, name):
     assert bool(MY_NAME.fullmatch(text)) is name
     if name:
         model = Reads()
-        Chat(talker=model, reader=model)(text)
-        assert [t for t, _ in model.heard] == [text]
+        said = Chat(talker=model, reader=model)(text)
+        assert said.text.startswith("ሰላም ሄኖክ፣") and not model.heard  # the model misspells names that it does not know
+
+
+@pytest.mark.parametrize("text", ["አመሰግናለሁ", "እሺ አመሰግናለሁ።", "ደህና ሁን", "አመሰግናለሁ ደህና ሁኑ"])
+def test_thanks_and_goodbye_go_straight_to_small_talk(text):
+    model = Reads()
+    model.read = model.guess = model.kind = lambda *a: pytest.fail("a slow step")
+    Chat(talker=model, reader=model)(text)
+    assert [t for t, _ in model.heard] == [text]
+
+
+def test_a_question_after_thanks_is_what_counts():
+    model = Reads()
+    chat = Chat(talker=model, reader=model)
+    assert chat("እሺ አመሰግናለሁ፣ ግን ቀሪ ሂሳቤ ስንት ነው?").kind is ReplyKind.BALANCE
 
 
 def test_two_banks_in_one_message_are_asked_about():

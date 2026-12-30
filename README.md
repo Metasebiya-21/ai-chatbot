@@ -112,7 +112,7 @@ in `results/traces/`.
   synthesis prompt and the planner's heuristic rules were all chosen on this set, so every number
   above is optimistic. A held-out split is the next thing to add.
 - **200 questions is small.** A 3-point EM difference is noise here (see the CIs).
-- **Gemma version 6 is trained for Amharic, and most English words were cut from it** to make it small. It can still
+- **Gemma is trained for Amharic, and most English words were cut from it** to make it small. It can still
   read English letter by letter, but how well it does on this set has not been measured.
 - **One small local model.** A stronger reader would likely change the picture: planning and
   verification add more when the model can use what they give it.

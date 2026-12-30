@@ -59,7 +59,7 @@ flowchart LR
 ```
 
 This is the assistant as `amharic-assistant/run.sh` starts it. Blue boxes are AI models. The language model in every
-drawing here is Gemma version 6. Hohe can take Addis Scribe's place. Without the models, the rules, word search and fixed
+drawing here is Gemma version 7. Hohe can take Addis Scribe's place. Without the models, the rules, word search and fixed
 replies still work as a typed chat.
 
 Speech is only a way in and a way out. The middle works on text, so typed and spoken requests take the same path.

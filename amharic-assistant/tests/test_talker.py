@@ -16,6 +16,9 @@ class StandIn:
         self.said, self.heard = list(said), []
         self.urgent = self.works_out = lambda text: False
 
+    def prepare(self, accounts):
+        pass
+
     def remember(self, session_id, text, said):
         self.kept = [*getattr(self, "kept", []), (text, said)]
 
@@ -310,6 +313,9 @@ def test_the_screen_gets_the_switches_and_sends_them_with_the_message():
     class Watching:
         start = replies.START
 
+        def prepare(self, session):
+            pass
+
         def handle(self, session, text):
             seen.append((session.grade_documents, session.grade_advice, session.check_answer))
             return Reply(K.CHAT, "ሰላም")
@@ -475,3 +481,33 @@ def test_a_worry_that_no_document_answers_goes_on_to_the_advice(about_bank, kind
     reply = chat("ከኤቲኤም በቀን ስንት ማውጣት እችላለሁ?")
     assert reply.kind is kind and not model.heard  # never the model's own words
     assert bool(adviser.asked) is not about_bank
+
+
+def test_a_customers_instructions_are_read_ahead_in_parts_and_a_message_goes_first():
+    from bank_assistant import turns
+    from bank_assistant.adapters.gemma import PARTS, GemmaTalker
+    model, asked = GemmaTalker.__new__(GemmaTalker), []
+    model._chat = type("C", (), {"STRENGTH": 1})
+    model._instructions = lambda accounts: (0, "abcdefghij")
+    model._ask = lambda messages, *_: asked.append(messages[0]["content"])
+    model.prepare([])
+    assert len(asked) == PARTS and asked[-1] == "abcdefghij" and all(asked[-1].startswith(a) for a in asked)
+    asked.clear()
+    with turns.answering():
+        model.prepare([])
+    assert not asked
+
+
+@pytest.mark.parametrize("version", [6, 7])
+def test_both_versions_send_their_requests_to_the_add_ons_own_slot(version, monkeypatch, tmp_path):
+    """Version 7 puts marks in place of numbers in "model" and sends with "written", so only the sending is replaced."""
+    import importlib
+    from types import SimpleNamespace
+    from bank_assistant.adapters.gemma import GemmaTalker
+    brain = SimpleNamespace(start=lambda: None, PORT=1, STRENGTH=1, model="its own", SERVICES=["long"])
+    if version == 7:
+        brain.written, brain.SHORT = "its own", ["short"]
+    monkeypatch.setattr(importlib, "import_module", lambda name: brain)
+    talker = GemmaTalker(tmp_path)
+    assert (brain.model == "its own") is (version == 7) and (version == 6 or brain.written == talker._model)
+    assert talker._services() == (["short"] if version == 7 else ["long"])

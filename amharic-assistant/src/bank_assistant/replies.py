@@ -15,6 +15,7 @@ ASK_HOURS = Option("የሥራ ሰዓት", "ቅርንጫፍ ስንት ሰዓት �
 SPECIALIST = Option("የባለሙያ እርዳታ", "ከባለሙያ ጋር አገናኘኝ")
 START = (SHOW_BALANCE, ASK_FEES, ASK_HOURS)
 
+NICE_TO_MEET = "ሰላም {name}፣ ስለተዋወቅን ደስ ብሎኛል። ምን ልርዳዎት?"
 GREETING = "ሰላም! ቀሪ ሂሳብዎን ላሳይዎት ወይም ስለ ባንኩ አገልግሎት ጥያቄዎን ልመልስ እችላለሁ።"
 NOT_UNDERSTOOD = "ይቅርታ፣ ጥያቄዎን በደንብ አልተረዳሁም። ከእነዚህ አንዱን ነው የፈለጉት?"
 SAY_AGAIN = "ይቅርታ፣ በደንብ አልሰማሁዎትም። እባክዎ እንደገና ይንገሩኝ።"
@@ -115,6 +116,7 @@ MAYBE_FRAUD = "ይጠንቀቁ፣ ይህ ማጭበርበር ሊሆን ይችላ�
 NOTHING_OPEN = "የተጀመረ ጥያቄ የለም። በምን ልርዳዎት?"
 NOTED = "እሺ፣ አስታውሳለሁ። በምን ልርዳዎት?"  # after a message that only told something
 NOT_TOLD = "ይህን አልነገሩኝም።"
+MORE_ON_PAGE = "ገደቦቹንና ዝርዝሩን ከታች ያለውን ርዕስ በመንካት ያገኛሉ።"  # after an explanation that left out a number of its page
 NOTHING_ABOUT = "ስለ {name} ይህን የሚመልስ የጸደቀ መረጃ የለኝም።"  # the bank's other product, and no document answers it
 BALANCE_SHOWN = "ቀሪ ሂሳብ በመተግበሪያው ታይቷል።"  # what is remembered of a balance: that it was shown
 RESUME = Option("የጀመርኩትን ቀጥል", "የጀመርኩትን ቀጥል")

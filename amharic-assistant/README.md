@@ -54,7 +54,7 @@ and fills in transfers and bills to look at. Nothing is ever sent. On 4 CPU core
 and the first one about 10:
 
 ```bash
-ASSISTANT_GEMMA_DIR=/path/to/gemma-v6/app uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000
+ASSISTANT_GEMMA_DIR=/path/to/gemma/app uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000
 ```
 
 Two more variables work with it: `ASSISTANT_ADVICE_FILE`, a Python file with advice entries and the two graders, and

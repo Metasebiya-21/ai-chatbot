@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from dataclasses import dataclass
 
 from bank_assistant.models import Document
@@ -21,6 +22,7 @@ SLOT = 1  # in llama-server, for this alone
 PAGES = 5  # documents one reply may use
 TURNS = 8  # earlier messages it sees, both sides
 NOT_THERE = re.compile(r"[^።]*?(?:መረጃ (?:የለ|አላገኘ|አልተ)\w*|አልተገለጸም|አልተጠቀሰም)")
+READ = 500  # word pieces: a kept copy with fewer than this is an empty one
 HOLDS = 0.5  # how sure the check must be that nothing was added
 
 SYSTEM = """You are the digital assistant of an Ethiopian bank, inside its mobile app. You are a program, not a person.{names}
@@ -75,10 +77,13 @@ class Oracle:
         name = f"knowledge-{hashlib.sha256((self._model.model_id + self._system).encode()).hexdigest()[:16]}.bin"
         # llama-server empties a slot whose add-on setting changes, also one just restored. This sets it to "off" first.
         self._model.complete([{"role": "user", "content": "ሰላም"}], 1, 0, SLOT)
-        loaded = self._model.slot(SLOT, "restore", name)
+        loaded = self._model.slot(SLOT, "restore", name, READ)
         self._ask([{"role": "user", "content": "ሰላም"}], 1)
-        if not loaded:
-            self._model.slot(SLOT, "save", name)
+        for wait in () if loaded else (0, 2, 5):  # once an empty copy was kept, so the next start read everything again
+            time.sleep(wait)
+            if self._model.slot(SLOT, "save", name, READ):
+                break
+            self._ask([{"role": "user", "content": "ሰላም"}], 1)
         self._check("ሰላም", (), "")
 
     def explain(self, session_id: str, text: str) -> Explained | None:

@@ -52,6 +52,9 @@ class Talker(Protocol):
 
     def talk(self, session_id: str, text: str, accounts: list[Account]) -> Talked: ...
 
+    def prepare(self, accounts: list[Account]) -> None:
+        """Called when a customer opens the chat, to do ahead what does not need their message."""
+
     def remember(self, session_id: str, text: str, said: str) -> None:
         """Adds a turn that the rules answered to the conversation."""
 

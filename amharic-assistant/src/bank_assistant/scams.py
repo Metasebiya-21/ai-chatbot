@@ -37,10 +37,17 @@ FIANCE = re.compile(_any("እጮኛ ፍቅረኛ"))
 PARCEL = re.compile(_any("ጉምሩክ ካስተም እሽግ ፓርስል ካርጎ"))
 SUM = re.compile(_MONEY)
 NEED = re.compile(_any("ያስፈልጋል ያስፈልገዋል ያስፈልጋታል ያስፈልጋቸዋል ያስፈልገኛል ይፈልጋል ትፈልጋለች ይፈልጋሉ ልላክለት ልላክላት ልላክላቸው ልክፈልለት ልክፈልላት ቸገረው ቸገራት ቸግሮታል ቸግሯታል"))
+# Somebody wants the customer's PIN or code: "tell me the code, he said", "a bank employee called and asked for my PIN".
+_CODE = _any("ኮድ ኮዱ ኮዴ ፒን ፒኑ ፒኔ otp ኦቲፒ የይለፍ የሚስጥር ሚስጥር ምስጢር የምስጢር")
+_TELL = _any("ንገረኝ ንገሪኝ ንገሩኝ ላክልኝ ላኪልኝ ላኩልኝ ስጠኝ ስጪኝ ስጡኝ አሳየኝ አሳዪኝ")
+_CALLER = _any("ደውሎ ደውላ ደውለው ደወለ ደወሉ ሰው ሰውዬ ሴትዮ ሠራተኛ ሰራተኛ ሠራተኞች ኤጀንት ወኪል")
+CODE = re.compile(rf"(?:^|\s)\S?{_CODE}.*\s{_TELL}\s+(?:\S+\s+)?{_SAID}|{_CALLER}.*\s\S?{_CODE}.*{_ASKS}")
 
 
 def story(text: str) -> bool:
     said = fold(text)
+    if CODE.search(said):
+        return True
     if WANTED.search(said) and (STRANGER.search(said) or BAIT.search(said) and not KNOWN.search(said)):
         return True
     return bool(SUM.search(said) and (MET.search(said) and (BAIT.search(said) or NEED.search(said))
