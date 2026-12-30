@@ -16,24 +16,29 @@ from dataclasses import dataclass, field
 from bank_assistant.adapters.oracle import READ, SLOT, Oracle
 from bank_assistant.models import Document
 from bank_assistant.names import Names
+from bank_assistant.search import Bm25Retriever
 
 WANTS = ("talk", "ask", "advice", "balance", "send", "bill", "airtime", "block", "cancel", "yes", "no", "person", "again")
 SPEAKS = ("talk", "ask", "again")  # the model writes the reply; for everything else code does
 GRAMMAR = r'''root ::= speaks | acts
-speaks ::= ("talk" | "again" | "ask | pages: " number (", " number){0,4}) "\n" [^\n|]+
+speaks ::= ("talk" name? told? | "again" | "ask | pages: " number (", " number){0,4}) "\n" [^\n|]+
 acts ::= "advice" | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" to? amount? way? bank? wallet? given? | "bill" bill? amount? | "airtime" to? amount? given?
+name ::= " | name: " words
+told ::= " | told: " [^|\n]{1,80}
 account ::= " | account: " ("savings" | "current" | "child")
 minus ::= " | minus: " words
 to ::= " | to: " words
 amount ::= " | amount: " words
 way ::= " | way: " ("this bank" | "other bank" | "phone" | "wallet" | "?")
-bank ::= " | bank: " words
+bank ::= " | bank: " (words | "?")
 wallet ::= " | wallet: " words
 given ::= " | number: " ("given" | "before" | "?")
 bill ::= " | bill: " words
-words ::= [^|\n]{1,40}
+words ::= [^|\n?] [^|\n?]{0,39}
 number ::= [0-9]{1,3}
 '''
+# Before a request is open no number can be wrong or forgotten yet, only not said.
+NOTHING_OPEN_YET = GRAMMAR.replace('("given" | "before" | "?")', '("given" | "before")')
 LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in one step, because the rest is then read again
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
 
@@ -54,6 +59,7 @@ class Mind(Oracle):
         pages = "\n".join(f"[{i}] {d.title}፦ {d.text}" for i, d in enumerate(self._pages, 1))
         self._system = prompt.replace("{names}", f" {names.all()}" if names else "").replace("{pages}", pages)
         self._strength = strength
+        self._closest = Bm25Retriever(self._pages)
 
     def warm_up(self) -> None:
         upto = self._system.rfind(self._pages[-1].text)  # the pages come first, so other instructions after them can use the same copy
@@ -66,16 +72,18 @@ class Mind(Oracle):
             self._model.slot(SLOT, "save", name, READ)
         self._check("ሰላም", (), "")
 
-    def understand(self, chat: list[dict[str, str]], text: str) -> Meant:
+    def understand(self, chat: list[dict[str, str]], text: str, is_open: bool = False) -> Meant:
         """chat: earlier turns as this class wrote and read them. Raises like the chat model when that is down."""
-        return self.read(self._say([*chat, {"role": "user", "content": text}]))
-
-    def again(self, chat: list[dict[str, str]], text: str, note: str) -> Meant:
-        """The same message once more, with a note on what was wrong with the first reply."""
-        return self.read(self._say([*chat, {"role": "user", "content": f"{text}\n[{note}]"}]))
+        return self.read(self._say([*chat, {"role": "user", "content": text}], grammar=GRAMMAR if is_open else NOTHING_OPEN_YET))
 
     def number_of(self, page: Document) -> int:
         return self._pages.index(page) + 1
+
+    def sources(self, reply: str, named: tuple[Document, ...]) -> tuple[Document, ...]:
+        """The pages the reply was really taken from: the closest to its words, among those the model named and the two best of all.
+        The model often writes from the right page and gives the number of a neighbour."""
+        ranked = [h.document for h in self._closest.search(reply, len(self._pages))]
+        return tuple(d for i, d in enumerate(ranked) if i < 2 or d in named)[:3] or named[:3]
 
     def holds(self, reply: str, pages: tuple[Document, ...], said: str) -> tuple[bool, str]:
         return self._check(reply, pages, said)
@@ -89,8 +97,8 @@ class Mind(Oracle):
         reply = " ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።")
         return Meant(want if want in WANTS else "again", details, reply, pages, line)
 
-    def _say(self, messages: list[dict[str, str]], max_tokens: int = 240) -> str:
-        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR)
+    def _say(self, messages: list[dict[str, str]], max_tokens: int = 240, grammar: str = GRAMMAR) -> str:
+        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=grammar)
 
 
 def shorten(chat: list[dict[str, str]]) -> None:

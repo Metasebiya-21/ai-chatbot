@@ -6,7 +6,7 @@ import re
 import pytest
 
 from bank_assistant import flows, replies
-from bank_assistant.adapters.mind import GRAMMAR, Mind, shorten
+from bank_assistant.adapters.mind import GRAMMAR, NOTHING_OPEN_YET, Mind, shorten
 from bank_assistant.amharic import spells_number
 from bank_assistant.models import Document, ReplyKind
 from bank_assistant.understand import Understanding
@@ -25,7 +25,7 @@ class Model:
         self.said, self.asked = list(said), []
 
     def complete(self, messages, max_tokens, scale, slot, grammar):
-        assert grammar == GRAMMAR
+        assert grammar in (GRAMMAR, NOTHING_OPEN_YET)
         self.asked.append(messages)
         return self.said.pop(0)
 
@@ -46,6 +46,7 @@ class Model:
     checked = staticmethod(lambda reading, text, task: reading)
     is_phone = staticmethod(lambda n: bool(re.fullmatch(r"09\d{8}", n)))
     allowed = staticmethod(lambda history, reply: None)
+    only_talk = staticmethod(lambda instead, reply: False)
     must_warn = despair = staticmethod(lambda text: None)
 
 
@@ -169,3 +170,46 @@ def test_one_letter_of_the_name_keeps_the_number_and_another_name_does_not():
     assert chat("ለአበበ ነው").text == replies.ASK["number"]
     assert NUMBER[:4] in chat("ቅድም የሰጠሁህ ቁጥር ነው").text and chat.session.task.asked == "check"
     assert chat("አዎን ልክ ነው").kind is K.PREPARED
+
+
+def test_what_they_told_about_themselves_stays_in_front_of_every_message():
+    chat = talk("talk | name: ሄኖክ | told: ሄኖክ እባላለሁ\nሰላም ሄኖክ!", "talk | told: ሐኪም ነኝ\nእሺ።", "talk\nሄኖክ ይባላሉ።")
+    chat("ሄኖክ እባላለሁ")
+    chat("ደህና ነህ")  # the model made this one up, so it is not kept
+    chat("ስሜ ማን ነው")
+    assert chat.model.asked[-1][-1]["content"] == "[customer's name: ሄኖክ; they told you: ሄኖክ እባላለሁ] ስሜ ማን ነው"
+    assert all("they told you" not in m["content"] for m in chat.session.chat)
+
+
+def test_a_yes_after_a_cancel_does_not_bring_the_request_back():
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | to: አበበ | amount: 150 ብር")
+    chat("ለአበበ 150 ብር ላክ በዚሁ ባንክ")
+    chat("ተወው ይቅርብኝ")
+    assert chat("አዎ").text == replies.NOTHING_OPEN and chat.session.task is None
+
+
+def test_a_yes_to_the_number_counts_whatever_the_model_calls_it_and_the_card_still_waits():
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | number: given", "send | number: given")
+    chat("ለአበበ 150 ብር ላክ በዚሁ ባንክ")
+    chat.session.task.details.update(number=NUMBER, spelled="yes")
+    chat.session.task.asked = "check"
+    assert chat("አዎ ግን ቁጥሩ ሌላ ነው").kind is not K.PREPARED  # something speaks against it
+    chat.session.task.details.update(number=NUMBER, spelled="yes")
+    chat.session.task.asked = "check"
+    card = chat("አዎ ትክክል ነው የባንክ ሂሳብ ቁጥሩ ትክክል ነው")
+    assert card.kind is K.PREPARED and card.text != replies.CONFIRMED and chat.session.task.asked == flows.REVIEW
+
+
+def test_unknown_can_only_be_said_of_an_open_request():
+    assert '"?"' in GRAMMAR and '"before" | "?"' not in NOTHING_OPEN_YET
+
+
+def test_a_reply_is_checked_against_the_page_it_was_taken_from():
+    other = Document("limit", "የዝውውር ገደብ", "የዝውውር ገደብ በቀን ይለያያል።", "1", "public")
+    mind = Mind(Model(), [other, PAGE], None, "{pages}", 0)
+    assert mind.sources("ካርዱን በመተግበሪያው ማገድ ይችላሉ።", (other,))[0] == PAGE
+
+
+def test_how_to_send_is_asked_when_nobody_said_it():
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank")
+    assert chat("ለአበበ 150 ብር ላክ").text == replies.ASK["way"]

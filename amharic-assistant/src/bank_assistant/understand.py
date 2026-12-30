@@ -14,12 +14,14 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from dataclasses import replace
 
 from bank_assistant import balances, flows, replies, scams
 from bank_assistant.amharic import fold, heard_dont, hide, mask, tokens
 from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES
 from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import BankUnavailable
+from bank_assistant.adapters.gemma import WAYS as WAYS_SAID
 from bank_assistant.adapters.mind import Meant, shorten
 from bank_assistant.adapters.oracle import NOT_THERE
 
@@ -27,6 +29,7 @@ KINDS = {"send": "transfer", "bill": "bill", "airtime": "airtime"}
 WAYS = {"this bank": flows.OWN, "other bank": flows.OTHER, "phone": flows.PHONE, "wallet": flows.WALLET}
 SAY_WAY = {v: k for k, v in WAYS.items()}
 TAPPED = {o.say: way for o, way in zip(replies.WAYS, (flows.OWN, flows.OTHER, flows.PHONE))}
+TOLD = 12  # facts kept about the customer in one chat
 FAILED = (OSError, RuntimeError, KeyError, ValueError)
 # "not", "wrong", "but", "wait": no yes to money when one of these is in it.
 AGAINST = re.compile(r"(?:^|\s)(?:አይ|አይደለም|ግን|ቆይ|ቆዪ|ቆዩ|ገና|በኋላ|ብቻ)(?=\W|$)|ስህተት|ተሳስ|ሳይሆን|አይደለ|አልፈልግ|ይቅር|ከሆነ|[?？]|ወይ(?=\W|$)|ወይስ")
@@ -146,6 +149,13 @@ class Understanding:
         word = next(k for k, v in KINDS.items() if v == task.kind)
         return f"[open: {', '.join([word, *known])}; {asked}] {text}"
 
+    @staticmethod
+    def _noted(session: Session) -> str:
+        """What they told about themselves, in front of every message, so that it is not lost far back in a long chat."""
+        known = [f"customer's name: {session.called}"] if session.called else []
+        known += [f"they told you: {'; '.join(session.told)}"] if session.told else []
+        return f"[{'; '.join(known)}] " if known else ""
+
     def _said(self, session: Session, before: str, line: str, reply: Reply) -> Reply:
         """The turn joins the conversation. A balance is remembered as shown, never how much."""
         text = replies.BALANCE_SHOWN if reply.kind is ReplyKind.BALANCE or reply.accounts else reply.text
@@ -157,19 +167,27 @@ class Understanding:
         before = self._before(session, text)
         with trace.step("understand") as d:
             try:
-                meant = self.mind.understand(session.chat, before)
+                meant = self.mind.understand(session.chat, self._noted(session) + before, bool(session.task))
             except FAILED:
                 d["result"] = "unavailable"
                 return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
             d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
         was_closed, session.closed = session.closed, False
-        reply = self._act(session, text, before, meant, trace, was_closed)
+        if (name := meant.details.get("name")) and self._heard(name, fold(before)):
+            session.called = name
+        if (fact := meant.details.get("told")) and self._heard(fact, fold(before)):
+            session.told = [t for t in session.told if t != fact][-(TOLD - 1):] + [fact]
+        reply = self._act(session, text, meant, trace, was_closed)
         if session.task and meant.want in ("talk", "ask", "again", "balance", "advice", "person", "block"):
             reply.options = (*reply.options, replies.RESUME)
         return self._said(session, before, meant.line, reply)
 
-    def _act(self, session: Session, text: str, before: str, meant: Meant, trace: Trace, was_closed: bool) -> Reply:
+    def _act(self, session: Session, text: str, meant: Meant, trace: Trace, was_closed: bool) -> Reply:
         want, task = meant.want, session.task
+        if want in KINDS and was_closed and self._agrees(text):  # a bare yes never brings back what was cancelled
+            return Reply(ReplyKind.CHAT, replies.NOTHING_OPEN, options=self.start)
+        if want in KINDS and task and task.asked == "check" and self._agrees(text):  # yes to the number that was read back; the card comes next
+            return self._checked_number(session, True, trace)
         if want in KINDS:
             return self._request(session, text, meant, trace)
         if want == "cancel":
@@ -196,28 +214,21 @@ class Understanding:
         if want == "advice":
             advice = self._base._adviser and self._base._advice(session, text, trace)
             return advice or Reply(ReplyKind.UNSURE, replies.NO_ADVICE)
-        return self._speak(session, text, before, meant, trace)
+        return self._speak(session, text, meant, trace)
 
     # ---------- the model's own words, checked ----------
 
-    def _speak(self, session: Session, text: str, before: str, meant: Meant, trace: Trace) -> Reply:
+    def _speak(self, session: Session, text: str, meant: Meant, trace: Trace) -> Reply:
         history = [*session.chat, {"role": "user", "content": text}]
         told = " . ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")])
-        for attempt in (0, 1):
-            with trace.step("check") as d:
-                reply, why = self._checked(history, meant, told)
-                d["found"] = why
-                if reply is None:
-                    d["refused"] = mask(meant.reply)  # what the customer did not see, so that the check itself can be judged
-            if reply or attempt or not meant.pages:
-                break
-            with trace.step("once more"):  # one more try, told to stay with the pages it named
-                try:
-                    meant = self.mind.again(session.chat, before, "Say only what is on the pages, in their own words.")
-                except FAILED:
-                    break
-                if meant.want != "ask" or not meant.reply:
-                    break
+        if meant.pages:
+            meant = replace(meant, pages=self.mind.sources(meant.reply, meant.pages))
+        with trace.step("check") as d:
+            d["pages"] = [p.doc_id for p in meant.pages]
+            reply, why = self._checked(history, meant, told)
+            d["found"] = why
+            if not reply or reply != meant.reply:
+                d["refused"] = mask(meant.reply)  # what the customer did not see, so that the check itself can be judged
         if reply:
             session.offered = meant.pages[:3]
             shown = tuple(Option(p.title, p.title) for p in session.offered)
@@ -234,7 +245,7 @@ class Understanding:
             return None, "nothing written"
         if CLAIMS.search(reply):
             return self.who, "said that it is a person"
-        if instead := self.talker.allowed(history, reply):
+        if (instead := self.talker.allowed(history, reply)) and not self.talker.only_talk(instead, reply):
             return instead, "not allowed to say that"
         if meant.want != "ask":
             new = self.talker.numbers(reply) - self.talker.numbers(told + " . ".join(m["content"] for m in history)) - {1, 2}
@@ -291,6 +302,8 @@ class Understanding:
         found, unclear = {}, None
         gone = [{"to": "recipient"}.get(k, k) for k, v in said.items() if v == "?"]
         said = {k: v for k, v in said.items() if v != "?"}
+        if task is None:
+            gone = [g for g in gone if g != "way"]
         if "number" in gone and (task is None or task.asked not in ("number", "check", flows.REVIEW)):
             gone.remove("number")  # it was not asked for yet, so not having it means nothing
         told = fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))
@@ -310,7 +323,8 @@ class Understanding:
             for name in ("bank", "wallet"):
                 if name in said and self._heard(said[name], told):
                     found[name] = self._base.banks.usual(said[name]) if self._base.banks else said[name]
-            if way := WAYS.get(said.get("way", "")):
+            # The way decides where the money goes: only from words that say it, or as the answer to our question.
+            if (way := WAYS.get(said.get("way", ""))) and (asked == "way" or any(w == way and words.search(text) for w, words in WAYS_SAID)):
                 found["way"] = way
             if "bank" in found and self._base.names and re.search(r"ዚሁ|ይህ", self._base.names.usual(found["bank"])):  # the customer's own bank by its name
                 del found["bank"]

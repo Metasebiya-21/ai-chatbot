@@ -130,6 +130,8 @@ class Session:
     closed: bool = False  # a request was just cancelled or finished, so a bare "yes" or "send" has nothing to act on
     talking: bool = False  # the chat model wrote the last reply, so a short answer belongs to it
     chat: list[dict[str, str]] = field(default_factory=list)  # the conversation as the model reads it (understand.py). A PIN never gets in
+    called: str = ""  # the customer's name, as they said it in this chat
+    told: list[str] = field(default_factory=list)  # what the customer said about themselves, in their own words, latest last
     numbers: list[str] = field(default_factory=list)  # the last account and phone numbers given in this chat
     explaining: bool = False  # the last reply explained the knowledge base, so a short message goes on with it
     misses: int = 0  # requests in a row that were not understood or not answered

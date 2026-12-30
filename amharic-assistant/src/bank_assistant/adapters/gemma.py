@@ -168,6 +168,11 @@ ABOUT_ME = re.compile(r"ነኝ|አለኝ|አሉኝ|(?:^|\s)[ለከየ]?(?:ልጄ
 
 PARTS = 5  # a customer's instructions are read ahead in this many steps
 
+CLAIMED = """A bank's assistant, a program that can only talk, wrote this to a customer:
+{reply}
+
+Does it claim that the assistant itself did, or will do, something at the bank or in an account: sent or paid money, opened, closed, blocked or changed anything, called or told somebody, or registered a request? Remembering what the customer said, or chatting, is not that. Answer only yes or no."""
+
 
 class GemmaTalker:
     def __init__(self, folder: Path, search_chat: bool = True) -> None:
@@ -357,6 +362,14 @@ class GemmaTalker:
                 return instead
             before += " " + sentence
         return None
+
+    def only_talk(self, instead: str, reply: str) -> bool:
+        """The list of words above takes every "I did" for a bank action, also in small talk. True only if the model is sure that none is claimed."""
+        if instead != self._chat.safe.CANT:
+            return False
+        said = self.judge(CLAIMED.format(reply=reply))
+        yes, no = (sum(p for word, p in said.items() if word.strip().lower() == w) for w in ("yes", "no"))
+        return no > 0.9 * (yes + no) > 0
 
     def must_warn(self, text: str) -> str | None:
         return self._chat.safe.must_warn(text)
