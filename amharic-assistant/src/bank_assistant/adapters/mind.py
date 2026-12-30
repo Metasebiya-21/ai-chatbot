@@ -27,18 +27,16 @@ name ::= " | name: " words
 told ::= " | told: " [^|\n]{1,80}
 account ::= " | account: " ("savings" | "current" | "child")
 minus ::= " | minus: " words
-to ::= " | to: " words
-amount ::= " | amount: " words
+to ::= " | to: " (words | "?")
+amount ::= " | amount: " (words | "?")
 way ::= " | way: " ("this bank" | "other bank" | "phone" | "wallet" | "?")
 bank ::= " | bank: " (words | "?")
-wallet ::= " | wallet: " words
+wallet ::= " | wallet: " (words | "?")
 given ::= " | number: " ("given" | "before" | "?")
-bill ::= " | bill: " words
+bill ::= " | bill: " (words | "?")
 words ::= [^|\n?] [^|\n?]{0,39}
 number ::= [0-9]{1,3}
 '''
-# Before a request is open no number can be wrong or forgotten yet, only not said.
-NOTHING_OPEN_YET = GRAMMAR.replace('("given" | "before" | "?")', '("given" | "before")')
 LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in one step, because the rest is then read again
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
 
@@ -72,9 +70,9 @@ class Mind(Oracle):
             self._model.slot(SLOT, "save", name, READ)
         self._check("ሰላም", (), "")
 
-    def understand(self, chat: list[dict[str, str]], text: str, is_open: bool = False) -> Meant:
+    def understand(self, chat: list[dict[str, str]], text: str) -> Meant:
         """chat: earlier turns as this class wrote and read them. Raises like the chat model when that is down."""
-        return self.read(self._say([*chat, {"role": "user", "content": text}], grammar=GRAMMAR if is_open else NOTHING_OPEN_YET))
+        return self.read(self._say([*chat, {"role": "user", "content": text}]))
 
     def number_of(self, page: Document) -> int:
         return self._pages.index(page) + 1
@@ -97,8 +95,8 @@ class Mind(Oracle):
         reply = " ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።")
         return Meant(want if want in WANTS else "again", details, reply, pages, line)
 
-    def _say(self, messages: list[dict[str, str]], max_tokens: int = 240, grammar: str = GRAMMAR) -> str:
-        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=grammar)
+    def _say(self, messages: list[dict[str, str]], max_tokens: int = 240) -> str:
+        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR)
 
 
 def shorten(chat: list[dict[str, str]]) -> None:

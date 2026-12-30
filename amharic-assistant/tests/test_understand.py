@@ -6,7 +6,7 @@ import re
 import pytest
 
 from bank_assistant import flows, replies
-from bank_assistant.adapters.mind import GRAMMAR, NOTHING_OPEN_YET, Mind, shorten
+from bank_assistant.adapters.mind import GRAMMAR, Mind, shorten
 from bank_assistant.amharic import spells_number
 from bank_assistant.models import Document, ReplyKind
 from bank_assistant.understand import Understanding
@@ -25,7 +25,7 @@ class Model:
         self.said, self.asked = list(said), []
 
     def complete(self, messages, max_tokens, scale, slot, grammar):
-        assert grammar in (GRAMMAR, NOTHING_OPEN_YET)
+        assert grammar == GRAMMAR
         self.asked.append(messages)
         return self.said.pop(0)
 
@@ -200,8 +200,10 @@ def test_a_yes_to_the_number_counts_whatever_the_model_calls_it_and_the_card_sti
     assert card.kind is K.PREPARED and card.text != replies.CONFIRMED and chat.session.task.asked == flows.REVIEW
 
 
-def test_unknown_can_only_be_said_of_an_open_request():
-    assert '"?"' in GRAMMAR and '"before" | "?"' not in NOTHING_OPEN_YET
+def test_not_said_is_not_wrong():
+    chat = talk("send | to: ? | amount: ? | way: ? | bank: ? | number: ?", "send | to: አበበ | amount: ? | bank: ?")
+    assert chat("ገንዘብ ማስተላለፍ ፈልጌ ነበር").text == replies.ASK["recipient"]
+    assert chat("ለአበበ").text == replies.ASK["amount"]
 
 
 def test_a_reply_is_checked_against_the_page_it_was_taken_from():

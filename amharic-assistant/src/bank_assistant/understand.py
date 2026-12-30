@@ -167,7 +167,7 @@ class Understanding:
         before = self._before(session, text)
         with trace.step("understand") as d:
             try:
-                meant = self.mind.understand(session.chat, self._noted(session) + before, bool(session.task))
+                meant = self.mind.understand(session.chat, self._noted(session) + before)
             except FAILED:
                 d["result"] = "unavailable"
                 return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
@@ -302,10 +302,9 @@ class Understanding:
         found, unclear = {}, None
         gone = [{"to": "recipient"}.get(k, k) for k, v in said.items() if v == "?"]
         said = {k: v for k, v in said.items() if v != "?"}
-        if task is None:
-            gone = [g for g in gone if g != "way"]
-        if "number" in gone and (task is None or task.asked not in ("number", "check", flows.REVIEW)):
-            gone.remove("number")  # it was not asked for yet, so not having it means nothing
+        # The model likes to fill in every line, so "?" mostly means "not said". It counts for what we just asked or read back.
+        now = {task.asked} | ({"number"} if task.asked == "check" else set(task.details) if task.asked == flows.REVIEW else set()) if task else set()
+        gone = [g for g in gone if g in now]
         told = fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))
         asked = task.asked if task else None
         number, rest, spelled, muddled = self.talker.number_in(text, asked == "number")
@@ -335,8 +334,6 @@ class Understanding:
                 found["way"] = flows.OTHER
             elif "wallet" in found:
                 found["way"] = flows.WALLET
-            if "bank" in gone:
-                unclear, gone = flows.WAY, [g for g in gone if g != "bank"]
         if number:
             reading = self._numbered(found, number, spelled, text, task)
         else:
