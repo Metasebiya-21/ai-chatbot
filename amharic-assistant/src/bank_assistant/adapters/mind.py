@@ -21,10 +21,9 @@ from bank_assistant.search import Bm25Retriever
 WANTS = ("talk", "ask", "advice", "balance", "send", "bill", "airtime", "block", "cancel", "yes", "no", "person", "again")
 SPEAKS = ("talk", "ask", "again")  # the model writes the reply; for everything else code does
 GRAMMAR = r'''root ::= speaks | acts
-speaks ::= ("talk" name? told? | "again" | "ask | pages: " number (", " number){0,4}) "\n" [^\n|]+
-acts ::= "advice" | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" to? amount? way? bank? wallet? given? | "bill" bill? amount? | "airtime" to? amount? given?
-name ::= " | name: " words
-told ::= " | told: " [^|\n]{1,80}
+speaks ::= ("again" | ("talk" | "ask | pages: " number (", " number){0,4}) fact{0,3}) "\n" [^\n|]+
+acts ::= "advice" fact{0,3} | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" to? amount? way? bank? wallet? given? | "bill" bill? amount? | "airtime" to? amount? given?
+fact ::= " | fact: " [^|\n=]{1,30} " = " [^|\n=]{1,60}
 account ::= " | account: " ("savings" | "current" | "child")
 minus ::= " | minus: " words
 to ::= " | to: " (words | "?")
@@ -47,6 +46,7 @@ class Meant:
     details: dict[str, str] = field(default_factory=dict)
     reply: str = ""
     pages: tuple[Document, ...] = ()
+    facts: tuple[tuple[str, str], ...] = ()  # name and value, as the model proposes them
     line: str = ""
 
 
@@ -89,11 +89,12 @@ class Mind(Oracle):
     def read(self, said: str) -> Meant:
         line, _, reply = said.strip().partition("\n")
         want, *parts = [p.strip() for p in line.split("|")]
-        details = dict((k.strip(), v.strip()) for k, _, v in (p.partition(":") for p in parts) if v.strip())
+        facts = tuple((k.strip(), v.strip()) for p in parts if p.startswith("fact:") for k, _, v in (p[5:].partition("="),) if k.strip() and v.strip())
+        details = dict((k.strip(), v.strip()) for k, _, v in (p.partition(":") for p in parts if not p.startswith("fact:")) if v.strip())
         numbers = [int(n) for n in re.findall(r"\d+", details.pop("pages", ""))] if want == "ask" else []
         pages = tuple(self._pages[n - 1] for n in dict.fromkeys(numbers) if 0 < n <= len(self._pages))
         reply = " ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።")
-        return Meant(want if want in WANTS else "again", details, reply, pages, line)
+        return Meant(want if want in WANTS else "again", details, reply, pages, facts, line)
 
     def _say(self, messages: list[dict[str, str]], max_tokens: int = 240) -> str:
         return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR)

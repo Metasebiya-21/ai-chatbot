@@ -9,6 +9,7 @@ from bank_assistant import flows, replies
 from bank_assistant.adapters.mind import GRAMMAR, Mind, shorten
 from bank_assistant.amharic import spells_number
 from bank_assistant.models import Document, ReplyKind
+from bank_assistant.notes import SHOWN, Notes
 from bank_assistant.understand import Understanding
 from test_assistant import Chat
 
@@ -83,11 +84,13 @@ def test_stop_never_waits_for_the_model(text):
     assert chat(text).text == replies.CANCELLED and chat.session.task is None and len(chat.model.asked) == 1
 
 
-def test_another_person_never_gets_the_first_ones_number():
+def test_another_person_never_gets_the_first_ones_number_without_a_yes_to_it():
     chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | to: ሰብለ")
     chat("ለአበበ 150 ብር በዚሁ ባንክ ላክ")
     chat(NUMBER)
-    assert chat("ይቅርታ ለሰብለ ነው").text == replies.ASK["number"] and "number" not in chat.session.task.details
+    asked = chat("ይቅርታ ለሰብለ ነው")
+    assert "ሰብለ" in asked.text and NUMBER[:4] in asked.text and not asked.card and chat.session.task.asked == "check"
+    assert chat("አይ").text == replies.NUMBER_UNCLEAR and "number" not in chat.session.task.details
 
 
 def test_a_second_order_starts_anew_and_says_so():
@@ -164,21 +167,43 @@ def test_the_model_alone_cannot_say_yes(text):
     assert chat(text).text != replies.CONFIRMED and chat.session.task
 
 
-def test_one_letter_of_the_name_keeps_the_number_and_another_name_does_not():
+def test_one_letter_of_the_name_keeps_the_number_and_another_name_reads_it_back():
     chat = carded("send | to: መሰሉ", "send | to: አበበ", "send | number: before", "yes")
     assert dict(chat("ስሙ መሰሉ ነው").card.rows)[replies.ROWS["recipient"]] == "መሰሉ"
-    assert chat("ለአበበ ነው").text == replies.ASK["number"]
+    other = chat("ለአበበ ነው")  # kept, but read back with the new name before the card
+    assert "አበበ" in other.text and NUMBER[:4] in other.text and chat.session.task.asked == "check" and not other.card
     assert NUMBER[:4] in chat("ቅድም የሰጠሁህ ቁጥር ነው").text and chat.session.task.asked == "check"
     assert chat("አዎን ልክ ነው").kind is K.PREPARED
 
 
-def test_what_they_told_about_themselves_stays_in_front_of_every_message():
-    chat = talk("talk | name: ሄኖክ | told: ሄኖክ እባላለሁ\nሰላም ሄኖክ!", "talk | told: ሐኪም ነኝ\nእሺ።", "talk\nሄኖክ ይባላሉ።")
-    chat("ሄኖክ እባላለሁ")
+def test_a_correction_replaces_the_value_and_the_old_one_is_only_history():
+    chat = talk("talk | fact: name = ሄኖክ | fact: የቤት ኪራይ = 8,000 ብር\nሰላም ሄኖክ!", "talk | fact: የቤት ኪራይ = 9000 ብር\nእሺ።", "talk | fact: ሥራ = ሐኪም\nእሺ።", "talk\nእሺ።")
+    chat("ሄኖክ እባላለሁ ኪራዬ 8000 ብር ነው")
+    chat("አይ አሁን ዘጠኝ ሺህ 9000 ብር ሆኗል")
     chat("ደህና ነህ")  # the model made this one up, so it is not kept
-    chat("ስሜ ማን ነው")
-    assert chat.model.asked[-1][-1]["content"] == "[customer's name: ሄኖክ; they told you: ሄኖክ እባላለሁ] ስሜ ማን ነው"
-    assert all("they told you" not in m["content"] for m in chat.session.chat)
+    chat("ኪራዬ ስንት ነው")
+    assert chat.model.asked[-1][-1]["content"] == "[memory: name = ሄኖክ; የቤት ኪራይ = 9000 ብር] ኪራዬ ስንት ነው"
+    assert [f.value for f in chat.session.notes.before] == ["8,000 ብር"]
+    assert all("[memory" not in m["content"] for m in chat.session.chat)
+
+
+def test_a_fact_can_be_dropped_and_a_number_never_becomes_one():
+    chat = talk("talk | fact: ሥራ = ሐኪም\nእሺ።", "talk | fact: ሥራ = ?\nእሺ።", "talk | fact: ሂሳብ = «13-digit number»\nእሺ።")
+    chat("ሐኪም ነኝ")
+    assert chat.session.notes.get("ሥራ") == "ሐኪም"
+    chat("ተወው ስራዬን እርሳው አላልኩም")
+    chat(f"ሂሳቤ {NUMBER} ነው")
+    assert not chat.session.notes.now
+
+
+def test_with_many_facts_the_closest_ones_are_shown():
+    notes = Notes()
+    notes.put("name", "ሄኖክ", "ሄኖክ እባላለሁ")
+    notes.put("የቤት ኪራይ", "9000", "ኪራዬ 9000 ነው")
+    for i in range(30):
+        notes.put(f"ነገር {i}", f"እቃ {i}", "ሌላ")
+    shown = notes.shown("ኪራዬ ስንት ነበር")
+    assert shown.startswith("[memory: name = ሄኖክ; የቤት ኪራይ = 9000;") and shown.count("=") == SHOWN
 
 
 def test_a_yes_after_a_cancel_does_not_bring_the_request_back():

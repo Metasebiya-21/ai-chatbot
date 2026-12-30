@@ -29,7 +29,6 @@ KINDS = {"send": "transfer", "bill": "bill", "airtime": "airtime"}
 WAYS = {"this bank": flows.OWN, "other bank": flows.OTHER, "phone": flows.PHONE, "wallet": flows.WALLET}
 SAY_WAY = {v: k for k, v in WAYS.items()}
 TAPPED = {o.say: way for o, way in zip(replies.WAYS, (flows.OWN, flows.OTHER, flows.PHONE))}
-TOLD = 12  # facts kept about the customer in one chat
 FAILED = (OSError, RuntimeError, KeyError, ValueError)
 # "not", "wrong", "but", "wait": no yes to money when one of these is in it.
 AGAINST = re.compile(r"(?:^|\s)(?:አይ|አይደለም|ግን|ቆይ|ቆዪ|ቆዩ|ገና|በኋላ|ብቻ)(?=\W|$)|ስህተት|ተሳስ|ሳይሆን|አይደለ|አልፈልግ|ይቅር|ከሆነ|[?？]|ወይ(?=\W|$)|ወይስ")
@@ -149,12 +148,15 @@ class Understanding:
         word = next(k for k, v in KINDS.items() if v == task.kind)
         return f"[open: {', '.join([word, *known])}; {asked}] {text}"
 
-    @staticmethod
-    def _noted(session: Session) -> str:
-        """What they told about themselves, in front of every message, so that it is not lost far back in a long chat."""
-        known = [f"customer's name: {session.called}"] if session.called else []
-        known += [f"they told you: {'; '.join(session.told)}"] if session.told else []
-        return f"[{'; '.join(known)}] " if known else ""
+    def _true(self, value: str, text: str) -> bool:
+        """Did the customer say this value? In their words, or the same amount in digits."""
+        if NUMBERED.search(value) or "«" in value:
+            return False
+        numbers = self.talker.numbers(value)
+        words = " ".join(re.findall(r"[^\W\d]{2,}", value.replace("ብር", " ")))
+        if numbers and not numbers <= self.talker.numbers(text):
+            return False
+        return bool(numbers) and re.search(r"\d", value) is not None and (not words or self._heard(words, fold(text))) or self._heard(value, fold(text))
 
     def _said(self, session: Session, before: str, line: str, reply: Reply) -> Reply:
         """The turn joins the conversation. A balance is remembered as shown, never how much."""
@@ -167,16 +169,16 @@ class Understanding:
         before = self._before(session, text)
         with trace.step("understand") as d:
             try:
-                meant = self.mind.understand(session.chat, self._noted(session) + before)
+                meant = self.mind.understand(session.chat, session.notes.shown(text) + before)
             except FAILED:
                 d["result"] = "unavailable"
                 return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
             d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
         was_closed, session.closed = session.closed, False
-        if (name := meant.details.get("name")) and self._heard(name, fold(before)):
-            session.called = name
-        if (fact := meant.details.get("told")) and self._heard(fact, fold(before)):
-            session.told = [t for t in session.told if t != fact][-(TOLD - 1):] + [fact]
+        for key, value in meant.facts:
+            said = re.sub(r"^\[open:.*?\] ", "", before)
+            if value == "?" or self._true(value, said):
+                session.notes.put(key, value, said)
         reply = self._act(session, text, meant, trace, was_closed)
         if session.task and meant.want in ("talk", "ask", "again", "balance", "advice", "person", "block"):
             reply.options = (*reply.options, replies.RESUME)
@@ -281,11 +283,19 @@ class Understanding:
             reading = flows.Reading(kind, {**reading.details, "number": session.numbers[-1], "spelled": "yes"}, unclear=reading.unclear)
         if (old := task.details.get("recipient")) and "recipient" in reading.details and "number" in task.details and _one_letter(old, reading.details["recipient"]):
             task.details["recipient"] = reading.details.pop("recipient")  # the name was only misheard, so the number stays; the card shows both
+        moved = None
+        if old and reading.details.get("recipient", old) != old and "number" in task.details and "number" not in reading.details and reading.details.get(
+                "way", task.details.get("way")) == task.details.get("way"):
+            moved = task.details["number"]  # another name for the same transfer: the number is read back with it, never dropped or moved silently
         for name in gone:  # "that is wrong" or "I do not know it"
             for n in {"number": ("number", "spelled", "sure"), "way": ("way", "bank", "wallet", "number", "spelled")}.get(name, (name,)):
                 task.details.pop(n, None)
         task.said = [*task.said, hide(text)][-4:]
+        if moved and "number" not in gone and not reading.unclear:
+            reading = flows.Reading(kind, {**reading.details, "number": moved, "spelled": "yes"})
         reply = self._step(session, reading.details, trace, reading.unclear)
+        if moved and task.asked == "check":
+            reply.text = f"{replies.NOW_TO.format(name=task.details['recipient'])} {reply.text}"
         if new:
             reply.text = f"{replies.NEW_TRANSFER} {reply.text}"
         if "number" in gone and task.asked == "number" and task.kind == "transfer":

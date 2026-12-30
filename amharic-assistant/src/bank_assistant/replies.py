@@ -109,6 +109,7 @@ SERVICE = {"own": "በባንኩ ውስጥ መላክ", "other": "ወደ ሌላ �
 ROWS = {"recipient": "ተቀባይ", "bank": "ባንክ", "wallet": "ዋሌት", "number": "የሂሳብ ቁጥር", "amount": "መጠን", "bill": "የክፍያ ዓይነት",
         "from": "ከሂሳብ"}
 PHONE_ROW = "ስልክ ቁጥር"
+NOW_TO = "ተቀባዩ አሁን {name} ነው።"  # the number given before is read back right after it
 NEW_TRANSFER = "እሺ፣ አዲስ ጥያቄ እንጀምር።"
 CANCELLED = "እሺ፣ ተሰርዟል። ምንም አልተላከም።"
 SAY_YES = "ለማረጋገጥ «አዎ» ይበሉ፣ ለመተው «ተወው» ይበሉ።"
