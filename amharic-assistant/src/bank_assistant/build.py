@@ -29,6 +29,7 @@ def build_assistant(data: Path, bank: BankAccounts, audit: AuditLog, retriever: 
     lost_card = more.get("lost_card", "lost-card")
     assistant.lost_card = next((d for d in documents if d.doc_id == lost_card), None)
     assistant.banks = banks
+    assistant.documents = documents
     assistant.expert = expert(documents, names) if expert else None
     if names:
         assistant.names, assistant.who = names, replies.who(names.bank, names.app)

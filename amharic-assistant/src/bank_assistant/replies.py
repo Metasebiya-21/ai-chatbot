@@ -66,6 +66,15 @@ def balance(accounts: list[Account]) -> str:
     return MANY_BALANCES
 
 
+LEFT = "ከ{name} {taken} ብር ቢወጣ {left} ይቀራል።"
+
+
+def left(accounts: list[Account], taken: int) -> str:
+    """What stays in each account when an amount goes out. Worked out here, never by the model."""
+    able = [a for a in accounts if a.status == "active" and a.available >= taken]
+    return " ".join(LEFT.format(name=a.name, taken=f"{taken:,}", left=money(a.available - taken, a.currency)) for a in able) or NOT_ENOUGH
+
+
 def account_not_held(wanted: str) -> str:
     return NOT_HELD.format(wanted=wanted)
 
@@ -94,12 +103,13 @@ NOT_ENOUGH = "በሂሳብዎ ያለው ገንዘብ ለዚህ አይበቃም�
 REVIEW_TRANSFER = "የዝውውሩ ዝርዝር ይህ ነው። እባክዎ ያረጋግጡ።"
 REVIEW_BILL = "የክፍያው ዝርዝር ይህ ነው። እባክዎ ያረጋግጡ።"
 SERVICE = {"own": "በባንኩ ውስጥ መላክ", "other": "ወደ ሌላ ባንክ መላክ", "phone": "በስልክ ቁጥር መላክ", "wallet": "ወደ ዋሌት መላክ",
-           "bill": "የቢል ክፍያ"}
+           "bill": "የቢል ክፍያ", "airtime": "የአየር ሰዓት"}
 ROWS = {"recipient": "ተቀባይ", "bank": "ባንክ", "wallet": "ዋሌት", "number": "የሂሳብ ቁጥር", "amount": "መጠን", "bill": "የክፍያ ዓይነት",
         "from": "ከሂሳብ"}
 PHONE_ROW = "ስልክ ቁጥር"
 NEW_TRANSFER = "እሺ፣ አዲስ ጥያቄ እንጀምር።"
 CANCELLED = "እሺ፣ ተሰርዟል። ምንም አልተላከም።"
+SAY_YES = "ለማረጋገጥ «አዎ» ይበሉ፣ ለመተው «ተወው» ይበሉ።"
 CONFIRMED = "ይህ ማሳያ ስለሆነ ምንም አልተላከም። በእውነተኛው መተግበሪያ እዚህ ላይ በፒንዎ ያጸድቃሉ።"
 MAYBE_FRAUD = "ይጠንቀቁ፣ ይህ ማጭበርበር ሊሆን ይችላል። ማንም ቢጠይቅዎት ገንዘብ አይላኩ፣ ፒንዎን ወይም ኮድ አይንገሩ። በመጀመሪያ ባለሙያችንን ያማክሩ።"
 NOTHING_OPEN = "የተጀመረ ጥያቄ የለም። በምን ልርዳዎት?"

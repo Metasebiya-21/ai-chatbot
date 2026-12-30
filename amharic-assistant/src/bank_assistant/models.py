@@ -153,3 +153,4 @@ class Trace:
             yield detail
         finally:
             self.steps.append({"step": name, "ms": round((time.perf_counter() - start) * 1000, 1), **detail})
+    chat: list[dict[str, str]] = field(default_factory=list)  # the conversation as the model reads it (understand.py). A PIN never gets in

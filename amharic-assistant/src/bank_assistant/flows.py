@@ -18,6 +18,7 @@ from bank_assistant import replies
 from bank_assistant.models import Card, Reply, ReplyKind
 
 REVIEW = "review"
+SELF = "ራስዎ"  # airtime for the customer's own phone
 OWN, OTHER, PHONE, WALLET = "own", "other", "phone", "wallet"
 WAY, BANK_ACCOUNT, NUMBER, A_PHONE = "way", "bank account", "number", "a phone number"
 
@@ -27,7 +28,7 @@ WAY, BANK_ACCOUNT, NUMBER, A_PHONE = "way", "bank account", "number", "a phone n
 class Task:
     """One open request: what is known so far and which question was asked last."""
 
-    kind: str  # transfer or bill
+    kind: str  # transfer, bill or airtime
     details: dict[str, str] = field(default_factory=dict)
     asked: str | None = None
     paused: bool = False  # the customer asked something else half way; the details are kept
@@ -47,6 +48,8 @@ class Reading:
 def next_step(task: Task) -> str:
     if task.kind == "bill":
         steps = ["bill", "amount"]
+    elif task.kind == "airtime":
+        steps = ["recipient", "amount", *(["number"] if task.details.get("recipient") != SELF else [])]
     else:
         way = task.details.get("way")
         steps = ["recipient", "amount", "way", *({OTHER: ["bank"], WALLET: ["wallet"]}.get(way, [])), "number"]
@@ -110,9 +113,9 @@ def reply(task: Task, balance: Decimal | None, unclear: str | None = None, usual
             if step == "number":
                 return Reply(ReplyKind.CHAT, before + replies.NUMBER_UNCLEAR, options=(replies.CANCEL,))
             before += replies.NUMBER_UNCLEAR.partition("።")[0] + "። "  # the number is asked for right after this question
-        ask = replies.ASK_PHONE if step == "number" and task.details["way"] in (PHONE, WALLET) else replies.ASK[step]
+        ask = replies.ASK_PHONE if step == "number" and (task.kind == "airtime" or task.details["way"] in (PHONE, WALLET)) else replies.ASK[step]
         return Reply(ReplyKind.CHAT, before + ask, options=(*ways, replies.CANCEL))
-    text = replies.REVIEW_BILL if task.kind == "bill" else replies.REVIEW_TRANSFER
+    text = replies.REVIEW_BILL if task.kind != "transfer" else replies.REVIEW_TRANSFER
     return Reply(ReplyKind.PREPARED, f"{text} {replies.NOTHING_SENT}", card=_card(task), options=(replies.CANCEL,))
 
 
@@ -130,9 +133,9 @@ def _card(task: Task) -> Card:
     d, rows = task.details, []
     for name in ("bill", "recipient", "bank", "wallet", "number", "amount", "from"):
         if name in d:
-            label = replies.PHONE_ROW if name == "number" and d.get("way") in (PHONE, WALLET) else replies.ROWS[name]
+            label = replies.PHONE_ROW if name == "number" and (task.kind == "airtime" or d.get("way") in (PHONE, WALLET)) else replies.ROWS[name]
             value = f"{Decimal(d[name]):,} ብር" if name == "amount" else grouped(d[name]) if name == "number" else d[name]
             rows.append((label, value))
-    return Card(replies.SERVICE["bill" if task.kind == "bill" else d["way"]], tuple(rows))
+    return Card(replies.SERVICE[d["way"] if task.kind == "transfer" else task.kind], tuple(rows))
 
 

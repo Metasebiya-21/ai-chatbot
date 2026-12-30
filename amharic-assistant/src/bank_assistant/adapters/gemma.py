@@ -304,6 +304,51 @@ class GemmaTalker:
             unclear = BANK_ACCOUNT
         return Reading(reading.kind, found, reading.whole, unclear)
 
+    def number_in(self, text: str, asked: bool) -> tuple[str | None, str, bool, bool]:
+        """The account or phone number in a message: (its digits, the text without it, was it put together from words, is it unclear)."""
+        text = spaced_numbers(text)
+        said, rest = said_number(text)
+        usual = [n for n in said if self._chat.OWN.fullmatch(n)]
+        number = usual[0] if len(usual) == 1 else next(iter(said)) if len(said) == 1 else None
+        unclear = bool(said) and number is None
+        if not said:
+            number, rest, _ = self._chat.account.find(text, asked)
+        if asked and not number and not unclear and not re.search(r"ብር|መጠን", text) and mostly_number(text):
+            number = heard_digits(text) or ("" if spells_number(text) else "".join(re.findall(r"\d{4,}", text))) or None
+            unclear, rest = not number, "" if number else text
+        spelled = bool(number) and number not in re.sub(r"\D", " ", text).split()
+        return number, rest, spelled, unclear or not number and spells_number(rest)
+
+    def amounts_in(self, text: str) -> set[int]:
+        """Every amount in the customer's own words, also without the word birr."""
+        rest, halves = _with_halves(spaced_numbers(text))
+        found = {n for n, _ in self._chat.money.amounts(rest) if n} | self._chat.app_check.spoken_numbers(rest)
+        return {int(n) for n in (found or {int(n) for n in re.findall(r"\d+", rest)}) | ({halves} if halves else set()) if n}
+
+    def amount_cut(self, text: str) -> bool:
+        return _amount_cut(spaced_numbers(text), self._chat.money)
+
+    def checked(self, reading: Reading, text: str, task: Task | None) -> Reading:
+        return self._checked(reading, text, task)
+
+    def is_phone(self, number: str) -> bool:
+        return self._chat.account.is_phone(number)
+
+    def allowed(self, history: list[dict[str, str]], reply: str) -> str | None:
+        """What must be said instead: the reply asks for a PIN, or claims that something was done. None when it is fine."""
+        before = ""
+        for sentence in self._chat.SENTENCE.findall(reply):
+            if instead := self._chat.safe.check(history, before, sentence):
+                return instead
+            before += " " + sentence
+        return None
+
+    def must_warn(self, text: str) -> str | None:
+        return self._chat.safe.must_warn(text)
+
+    def despair(self, text: str) -> str | None:
+        return self._chat.fixed.say(text) if self.urgent(text) else None
+
     def _details(self, text: str, task: Task | None) -> Reading | None:
         """The details in one message. Code reads numbers, amounts and ways; the model reads names, and only names said."""
         chat, money = self._chat, self._chat.money
@@ -538,9 +583,9 @@ class GemmaTalker:
         return [{"role": m["role"], "content": m["content"].partition("\n>>")[0]} for m in history]
 
     def complete(self, messages: list[dict[str, str]], max_tokens: int = 200,
-                 scale: float | None = None, slot: int = 0) -> str:
+                 scale: float | None = None, slot: int = 0, **more) -> str:
         """The model without a conversation or a balance. scale is the add-on's strength; 0 is plain Gemma."""
-        said = self._ask(messages, max_tokens, self._chat.STRENGTH if scale is None else scale, slot)
+        said = self._ask(messages, max_tokens, self._chat.STRENGTH if scale is None else scale, slot, **more)
         return said["message"]["content"].strip()
 
     def judge(self, prompt: str) -> dict[str, float]:

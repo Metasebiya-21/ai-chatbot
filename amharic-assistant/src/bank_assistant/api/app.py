@@ -347,7 +347,7 @@ def _default_app() -> FastAPI:
                              judge=talker.judge, complete=talker.complete, checks_answer=checks)
             switches = {"documents": grader_a, **switches}
     expert = None
-    if talker and documents and _switched_on("ASSISTANT_EXPERT", "on"):
+    if talker and documents and _switched_on("ASSISTANT_EXPERT", "on") and not _switched_on("ASSISTANT_UNDERSTAND", "off"):
         if talker.slots > 1:
             from bank_assistant.adapters.oracle import Oracle
             expert = partial(Oracle, talker)
@@ -357,6 +357,13 @@ def _default_app() -> FastAPI:
                                 documents_file=Path(documents) if documents else None,
                                 names=Names.load(Path(names)) if (names := os.getenv("ASSISTANT_NAMES")) else None,
                                 banks=Banks.load(Path(banks)) if (banks := os.getenv("ASSISTANT_BANKS")) else None, expert=expert)
+    if talker and documents and talker.slots > 1 and _switched_on("ASSISTANT_UNDERSTAND", "off") and (prompt := os.getenv("ASSISTANT_MIND_PROMPT")):
+        # The model understands first (understand.py). Without this switch everything stays as it was.
+        from bank_assistant.adapters.mind import Mind
+        from bank_assistant.understand import Understanding
+        mind = Mind(talker, assistant.documents, assistant.names, Path(prompt).read_text(encoding="utf-8"), float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")))
+        assistant = Understanding(mind, talker, assistant)
+        return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, adviser) if m])
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
                       switches, checks, [m.warm_up for m in (talker, assistant.expert, assistant.grader, adviser) if m])
 

@@ -1,0 +1,91 @@
+"""One call to the chat model per message: what the customer wants, the details they gave, and the reply.
+
+All public documents, the conversation and the open request stand in front of the model, so it understands a message the way
+a person at a counter would. Its first line has a fixed shape (a grammar holds it to that) and code reads it; the reply comes after it.
+It decides nothing about money: understand.py checks every detail against the customer's own words.
+
+The instructions are not in this repository. ASSISTANT_MIND_PROMPT names the file, with {names} and {pages} to fill in.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+
+from bank_assistant.adapters.oracle import SLOT, Oracle
+from bank_assistant.models import Document
+from bank_assistant.names import Names
+
+WANTS = ("talk", "ask", "advice", "balance", "send", "bill", "airtime", "block", "cancel", "yes", "no", "person", "again")
+SPEAKS = ("talk", "ask", "again")  # the model writes the reply; for everything else code does
+GRAMMAR = r'''root ::= speaks | acts
+speaks ::= ("talk" | "again" | "ask | pages: " number (", " number){0,4}) "\n" [^\n|]+
+acts ::= "advice" | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" detail* | "bill" detail* | "airtime" detail*
+account ::= " | account: " ("savings" | "current" | "child")
+minus ::= " | minus: " words
+detail ::= " | to: " words | " | amount: " words | " | way: " ("this bank" | "other bank" | "phone" | "wallet") | " | bank: " words | " | wallet: " words | " | number: " ("given" | "?") | " | bill: " words
+words ::= [^|\n]{1,60}
+number ::= [0-9]{1,3}
+'''
+LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in one step, because the rest is then read again
+PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
+
+
+@dataclass(frozen=True)
+class Meant:
+    want: str
+    details: dict[str, str] = field(default_factory=dict)
+    reply: str = ""
+    pages: tuple[Document, ...] = ()
+    line: str = ""
+
+
+class Mind(Oracle):
+    def __init__(self, model, documents: list[Document], names: Names | None, prompt: str, strength: float = 0.0) -> None:
+        """strength: of the trained add-on for this call. 0 is the plain model."""
+        super().__init__(model, documents, names)
+        pages = "\n".join(f"[{i}] {d.title}፦ {d.text}" for i, d in enumerate(self._pages, 1))
+        self._system = prompt.replace("{names}", f" {names.all()}" if names else "").replace("{pages}", pages)
+        self._strength = strength
+
+    def warm_up(self) -> None:
+        key = f"{self._model.model_id}{self._strength}{self._system}"
+        name = f"mind-{hashlib.sha256(key.encode()).hexdigest()[:16]}.bin"
+        self._model.complete([{"role": "user", "content": "ሰላም"}], 1, self._strength, SLOT)  # sets the add-on first, or the slot is emptied
+        loaded = self._model.slot(SLOT, "restore", name)
+        self._say([{"role": "user", "content": "ሰላም"}], 1)
+        if not loaded:
+            self._model.slot(SLOT, "save", name)
+        self._check("ሰላም", (), "")
+
+    def understand(self, chat: list[dict[str, str]], text: str) -> Meant:
+        """chat: earlier turns as this class wrote and read them. Raises like the chat model when that is down."""
+        return self.read(self._say([*chat, {"role": "user", "content": text}]))
+
+    def again(self, chat: list[dict[str, str]], text: str, note: str) -> Meant:
+        """The same message once more, with a note on what was wrong with the first reply."""
+        return self.read(self._say([*chat, {"role": "user", "content": f"{text}\n[{note}]"}]))
+
+    def number_of(self, page: Document) -> int:
+        return self._pages.index(page) + 1
+
+    def holds(self, reply: str, pages: tuple[Document, ...], said: str) -> tuple[bool, str]:
+        return self._check(reply, pages, said)
+
+    def read(self, said: str) -> Meant:
+        line, _, reply = said.strip().partition("\n")
+        want, *parts = [p.strip() for p in line.split("|")]
+        details = dict((k.strip(), v.strip()) for k, _, v in (p.partition(":") for p in parts) if v.strip())
+        numbers = [int(n) for n in re.findall(r"\d+", details.pop("pages", ""))] if want == "ask" else []
+        pages = tuple(self._pages[n - 1] for n in dict.fromkeys(numbers) if 0 < n <= len(self._pages))
+        reply = " ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።")
+        return Meant(want if want in WANTS else "again", details, reply, pages, line)
+
+    def _say(self, messages: list[dict[str, str]], max_tokens: int = 240) -> str:
+        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR)
+
+
+def shorten(chat: list[dict[str, str]]) -> None:
+    if sum(len(m["content"]) for m in chat) * PIECES > LONGEST:
+        del chat[: len(chat) // 4 * 2]

@@ -1,0 +1,343 @@
+"""The assistant when the model understands first (ASSISTANT_UNDERSTAND=on).
+
+    text -> code: PIN, scam, an exact yes or no at a card, a number we asked for
+         -> the model, once: what the customer wants, the details, the reply (adapters/mind.py)
+         -> code: each detail against the customer's own words, then the transfer steps (flows.py), the balance, or the
+            check of the reply against the documents
+
+There is no rule here that recognises what a sentence is about. If the model misunderstands, it needs an example to learn from.
+What is fixed protects the customer: secrets, digits, the read-back, the card, the yes, scam warnings, and what may be said.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+
+from bank_assistant import balances, flows, replies, scams
+from bank_assistant.amharic import fold, heard_dont, hide, mask, tokens
+from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES
+from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
+from bank_assistant.ports import BankUnavailable
+from bank_assistant.adapters.mind import Meant, shorten
+from bank_assistant.adapters.oracle import NOT_THERE
+
+KINDS = {"send": "transfer", "bill": "bill", "airtime": "airtime"}
+WAYS = {"this bank": flows.OWN, "other bank": flows.OTHER, "phone": flows.PHONE, "wallet": flows.WALLET}
+SAY_WAY = {v: k for k, v in WAYS.items()}
+TAPPED = {o.say: way for o, way in zip(replies.WAYS, (flows.OWN, flows.OTHER, flows.PHONE))}
+FAILED = (OSError, RuntimeError, KeyError, ValueError)
+NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
+
+
+class Understanding:
+    def __init__(self, mind, talker, base) -> None:
+        """mind: the model's one call. talker: reads digits and knows what may be said. base: the Assistant this replaces,
+        for the parts that stay as they were: the bank, the names, the lost card and the advice."""
+        self.mind, self.talker, self._base = mind, talker, base
+        self.start, self.who, self.expert, self.grader = base.start, base.who, None, base.grader
+
+    def handle(self, session: Session, text: str) -> Reply:
+        start, trace = time.perf_counter(), Trace()
+        text = text.strip()
+        reply = self._reply(session, text, trace)
+        reply.trace = trace.steps
+        self._base._audit.record({
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],
+            "text": mask(text[:MAX_CHARS]), "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
+            "accounts_shown": [a.masked for a in reply.accounts], "ms": round((time.perf_counter() - start) * 1000, 1), "trace": trace.steps})
+        return reply
+
+    # ---------- what never waits for the model ----------
+
+    def _reply(self, session: Session, text: str, trace: Trace) -> Reply:
+        with trace.step("guard") as d:
+            d["found"] = "nothing"
+            if not tokens(text):
+                return Reply(ReplyKind.UNSURE, replies.SAY_AGAIN, options=self.start)
+            if len(text) > MAX_CHARS:
+                return Reply(ReplyKind.REFUSED, replies.TOO_LONG)
+            if balances.writes_secret(text):
+                d["found"] = "secret in chat"  # the model never sees it
+                return Reply(ReplyKind.REFUSED, replies.PIN_IN_CHAT)
+            if help_ := self.talker.despair(text):
+                d["found"] = "urgent"
+                return Reply(ReplyKind.HANDOFF, help_)
+            if scams.story(text) or self.talker.must_warn(text):
+                d["found"], session.task = "may be a scam", None
+                return self._said(session, text, "talk", Reply(ReplyKind.HANDOFF, replies.MAYBE_FRAUD, options=(replies.SPECIALIST,)))
+            tapped = next((doc for doc in session.offered if doc.title == text), None)
+            session.offered = ()
+        if tapped:
+            return self._said(session, text, f"ask | pages: {self.mind.number_of(tapped)}", Reply(ReplyKind.ANSWER, tapped.text, source=tapped))
+        if session.task and (done := self._at_the_card(session, text, trace)):
+            return done
+        return self._understood(session, text, trace)
+
+    def _at_the_card(self, session: Session, text: str, trace: Trace) -> Reply | None:
+        """An exact yes, no or stop, a tap, and a number that was asked for. Money waits for these words and no others."""
+        task, bare = session.task, text.strip(" ።.!")
+        before = self._before(session, text)
+        if STOP.search(text) or DONT.search(text) or heard_dont(text):
+            session.task, session.closed = None, True
+            return self._stopped(session, before, trace)
+        yes, no = YES.fullmatch(bare), NO.fullmatch(bare)
+        if task.asked == flows.REVIEW and yes:
+            session.task, session.closed = None, True
+            with trace.step("task", kind=task.kind, asked="confirmed, nothing sent"):
+                return self._said(session, before, "yes", Reply(ReplyKind.CHAT, replies.CONFIRMED))
+        if task.asked == "check" and (yes or no):
+            task.details.pop("spelled", None)
+            if yes:
+                task.details["sure"] = task.details["number"]
+                return self._said(session, before, "yes", self._step(session, {}, trace))
+            del task.details["number"]
+            return self._said(session, before, "no", self._step(session, {}, trace, flows.NUMBER))
+        if text in TAPPED and task.kind == "transfer":
+            return self._said(session, before, f"send | way: {SAY_WAY[TAPPED[text]]}", self._step(session, {"way": TAPPED[text]}, trace))
+        if text == replies.RESUME.say:
+            return self._said(session, before, "yes", self._step(session, {}, trace))
+        if task.asked in ("number", "check"):
+            number, rest, spelled, unclear = self.talker.number_in(text, True)
+            if number and not re.search(r"\w\w", re.sub(r"\d|[\W_]", " ", rest)):  # nothing but the number
+                reading = self._numbered({}, number, spelled, text, task)
+                return self._said(session, before, "send | number: given", self._step(session, reading.details, trace, reading.unclear))
+        return None
+
+    def _stopped(self, session: Session, before: str, trace: Trace) -> Reply:
+        with trace.step("task", asked="cancelled"):
+            return self._said(session, before, "cancel", Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start))
+
+    # ---------- the model's one call ----------
+
+    def _before(self, session: Session, text: str) -> str:
+        """The message as the model reads it: numbers hidden, and what is open in front."""
+        def kind_of(m: re.Match) -> str:
+            digits = re.sub(r"\D", "", m[0])
+            return "«phone number»" if self.talker.is_phone(digits) else f"«{len(digits)}-digit number»"
+        text = NUMBERED.sub(kind_of, text)
+        task = session.task
+        if not task:
+            return text
+        d = task.details
+        known = [f"to {d['recipient']}"] if "recipient" in d else []
+        known += [f"{k} {SAY_WAY.get(d[k], d[k])}" for k in ("bill", "amount", "way", "bank", "wallet") if k in d] + (["number given"] if "number" in d else [])
+        asked = {flows.REVIEW: "the card is shown, waiting for yes", "check": "you asked: is the number right"}.get(task.asked, f"you asked: {'to' if task.asked == 'recipient' else task.asked}")
+        word = next(k for k, v in KINDS.items() if v == task.kind)
+        return f"[open: {', '.join([word, *known])}; {asked}] {text}"
+
+    def _said(self, session: Session, before: str, line: str, reply: Reply) -> Reply:
+        """The turn joins the conversation. A balance is remembered as shown, never how much."""
+        text = replies.BALANCE_SHOWN if reply.kind is ReplyKind.BALANCE or reply.accounts else reply.text
+        session.chat += [{"role": "user", "content": before}, {"role": "assistant", "content": f"{line}\n{NUMBERED.sub('•••', text)}"}]
+        shorten(session.chat)
+        return reply
+
+    def _understood(self, session: Session, text: str, trace: Trace) -> Reply:
+        before = self._before(session, text)
+        with trace.step("understand") as d:
+            try:
+                meant = self.mind.understand(session.chat, before)
+            except FAILED:
+                d["result"] = "unavailable"
+                return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
+            d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
+        was_closed, session.closed = session.closed, False
+        reply = self._act(session, text, before, meant, trace, was_closed)
+        if session.task and meant.want in ("talk", "ask", "again", "balance", "advice", "person", "block"):
+            reply.options = (*reply.options, replies.RESUME)
+        return self._said(session, before, meant.line, reply)
+
+    def _act(self, session: Session, text: str, before: str, meant: Meant, trace: Trace, was_closed: bool) -> Reply:
+        want, task = meant.want, session.task
+        if want in KINDS:
+            return self._request(session, text, meant, trace)
+        if want == "cancel":
+            session.task, session.closed = None, True
+            with trace.step("task", asked="cancelled"):
+                return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
+        if want in ("yes", "no"):
+            if task:  # not the exact words, so nothing goes on: the same question or card again
+                again = self._step(session, {}, trace)
+                again.text = f"{again.text} {replies.SAY_YES}" if task.asked == flows.REVIEW else again.text
+                return again
+            return Reply(ReplyKind.CHAT, replies.NOTHING_OPEN if want == "yes" or was_closed else replies.CANCELLED, options=self.start)
+        if want == "balance":
+            return self._balance(session, text, meant, trace)
+        if want == "block":
+            return self._base._later(session, text, Route.CARD, trace) if not self._base.lost_card else Reply(
+                ReplyKind.LATER, f"{replies.LATER[Route.CARD]} {self._base.lost_card.text}", source=self._base.lost_card)
+        if want == "person":
+            return Reply(ReplyKind.HANDOFF, replies.HANDOFF)
+        if want == "advice":
+            advice = self._base._adviser and self._base._advice(session, text, trace)
+            return advice or Reply(ReplyKind.UNSURE, replies.NO_ADVICE)
+        return self._speak(session, text, before, meant, trace)
+
+    # ---------- the model's own words, checked ----------
+
+    def _speak(self, session: Session, text: str, before: str, meant: Meant, trace: Trace) -> Reply:
+        history = [*session.chat, {"role": "user", "content": text}]
+        told = " . ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")])
+        for attempt in (0, 1):
+            with trace.step("check") as d:
+                reply, why = self._checked(history, meant, told)
+                d["found"] = why
+                if reply is None:
+                    d["refused"] = mask(meant.reply)  # what the customer did not see, so that the check itself can be judged
+            if reply or attempt or not meant.pages:
+                break
+            with trace.step("once more"):  # one more try, told to stay with the pages it named
+                try:
+                    meant = self.mind.again(session.chat, before, "Say only what is on the pages, in their own words.")
+                except FAILED:
+                    break
+                if meant.want != "ask" or not meant.reply:
+                    break
+        if reply:
+            session.offered = meant.pages[:3]
+            shown = tuple(Option(p.title, p.title) for p in session.offered)
+            kind = ReplyKind.ANSWER if meant.pages else ReplyKind.UNSURE if meant.want == "again" else ReplyKind.CHAT
+            return Reply(kind, reply, source=meant.pages[0] if meant.pages else None, options=shown)
+        if meant.pages:  # the bank's own words
+            session.offered = meant.pages[1:3]
+            return Reply(ReplyKind.ANSWER, meant.pages[0].text, source=meant.pages[0], options=tuple(Option(p.title, p.title) for p in session.offered))
+        return Reply(ReplyKind.UNSURE, replies.NO_ANSWER if meant.want == "ask" else replies.SAY_AGAIN, options=self.start)
+
+    def _checked(self, history: list[dict[str, str]], meant: Meant, told: str) -> tuple[str | None, str]:
+        reply = meant.reply
+        if len(reply) < 2 or not re.search(r"[ሀ-ፚ]", reply):
+            return None, "nothing written"
+        if CLAIMS.search(reply):
+            return self.who, "said that it is a person"
+        if instead := self.talker.allowed(history, reply):
+            return instead, "not allowed to say that"
+        if meant.want != "ask":
+            new = self.talker.numbers(reply) - self.talker.numbers(told + " . ".join(m["content"] for m in history)) - {1, 2}
+            return (None, "a number that nobody said") if new else (reply, "small talk")
+        try:
+            holds, sure = self.mind.holds(reply, meant.pages, told)
+        except FAILED:
+            return None, "failed"
+        if holds:
+            return reply, sure
+        first = m[0] if (m := NOT_THERE.match(reply)) else ""
+        if first and not self.talker.numbers(first):
+            return f"{first}።", f"{sure}, so only that it is not there"
+        return None, sure
+
+    # ---------- transfers, bills and airtime: the steps in flows.py ----------
+
+    def _request(self, session: Session, text: str, meant: Meant, trace: Trace) -> Reply:
+        kind, said, task = KINDS[meant.want], meant.details, session.task
+        same = task and task.kind == kind
+        fresh = not same or "to" in said and "amount" in said and "recipient" in task.details and "amount" in task.details and (
+            fold(task.details["recipient"]) != fold(self._person(said["to"])))
+        with trace.step("read") as d:
+            reading, gone = self._details(session, text, said, None if fresh else task, kind)
+            d["found"], d["again"] = sorted(reading.details), gone
+        new = fresh and task and task.details
+        if fresh:
+            task = session.task = flows.Task(kind)
+        for name in gone:  # "that is wrong" or "I do not know it"
+            for n in {"number": ("number", "spelled", "sure"), "way": ("way", "bank", "wallet", "number", "spelled")}.get(name, (name,)):
+                task.details.pop(n, None)
+        task.said = [*task.said, hide(text)][-4:]
+        reply = self._step(session, reading.details, trace, reading.unclear)
+        if new:
+            reply.text = f"{replies.NEW_TRANSFER} {reply.text}"
+        if "number" in gone and task.asked == "number" and task.kind == "transfer":
+            reply.options = (*(o for o in replies.WAYS if TAPPED[o.say] != task.details.get("way")), *reply.options)
+        return reply
+
+    @staticmethod
+    def _person(name: str) -> str:
+        return flows.SELF if name.strip().lower() in ("self", "ራሴ", "ለራሴ", "እኔ") else name.strip(" ።፣,.")
+
+    def _details(self, session: Session, text: str, said: dict[str, str], task, kind: str) -> tuple[flows.Reading, list[str]]:
+        """Every detail the model names must be in the customer's own words. Amounts and numbers are read by code."""
+        found, unclear = {}, None
+        gone = [{"to": "recipient"}.get(k, k) for k, v in said.items() if v == "?"]
+        said = {k: v for k, v in said.items() if v != "?"}
+        told = fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))
+        asked = task.asked if task else None
+        number, rest, spelled, muddled = self.talker.number_in(text, asked == "number")
+        if "to" in said:
+            person = self._person(said["to"])
+            if person == flows.SELF or self._heard(person, told):
+                found["recipient"] = person
+        if "amount" in said:
+            amounts, here = self.talker.amounts_in(said["amount"]), self.talker.amounts_in(rest)
+            if len(amounts) == 1 and amounts <= here and (asked == "amount" or "ብር" in rest or not self.talker.amount_cut(rest)):
+                found["amount"] = str(amounts.pop())
+        if "bill" in said and self._heard(said["bill"], told):
+            found["bill"] = said["bill"]
+        if kind == "transfer":
+            for name in ("bank", "wallet"):
+                if name in said and self._heard(said[name], told):
+                    found[name] = self._base.banks.usual(said[name]) if self._base.banks else said[name]
+            if way := WAYS.get(said.get("way", "")):
+                found["way"] = way
+            if "bank" in found and self._base.names and re.search(r"ዚሁ|ይህ", self._base.names.usual(found["bank"])):  # the customer's own bank by its name
+                del found["bank"]
+                found["way"] = flows.OWN
+            if "bank" in found and found.get("way", flows.OTHER) != flows.OTHER or self._banks_named(text) > 1:
+                unclear = flows.WAY  # two places for one sum: never chosen here
+            elif "bank" in found:
+                found["way"] = flows.OTHER
+            elif "wallet" in found:
+                found["way"] = flows.WALLET
+            if "bank" in gone:
+                unclear, gone = flows.WAY, [g for g in gone if g != "bank"]
+        if number:
+            reading = self._numbered(found, number, spelled, text, task)
+        else:
+            if muddled and "number" not in gone:
+                unclear = unclear or flows.NUMBER
+            reading = flows.Reading(kind, found, unclear=unclear)
+        if kind == "transfer" and not (number and unclear is None):
+            reading = self.talker.checked(flows.Reading(kind, dict(reading.details), unclear=unclear or reading.unclear), text, task)
+        return reading, gone
+
+    def _numbered(self, found: dict[str, str], number: str, spelled: bool, text: str, task) -> flows.Reading:
+        found = {**found, "number": number, **({"spelled": "yes"} if spelled else {})}
+        if number.startswith("1000") and len(number) >= 10 and "way" not in found and not (task and task.details.get("way")):
+            found["way"] = flows.OWN
+        if task and task.kind != "transfer":
+            return flows.Reading(task.kind, found)
+        return self.talker.checked(flows.Reading("transfer", found), text, task)
+
+    def _banks_named(self, text: str) -> int:
+        return self._base.banks.count(text) if self._base.banks else 0
+
+    @staticmethod
+    def _heard(value: str, told: str) -> bool:
+        """Was it said? The first word must be there, with any one-letter "to" or "of" and any ending."""
+        words = fold(value).split()
+        return bool(words) and all(any(w[:-1] in t if len(w) > 2 else w in t for t in told.split()) for w in words)
+
+    def _step(self, session: Session, details: dict[str, str], trace: Trace, unclear: str | None = None) -> Reply:
+        if unclear == flows.WAY:
+            details = {k: v for k, v in details.items() if k not in ("way", "bank", "wallet")}
+        return self._base._step(session, details, trace, unclear=unclear)
+
+    # ---------- the balance, from the bank and never from the model ----------
+
+    def _balance(self, session: Session, text: str, meant: Meant, trace: Trace) -> Reply:
+        with trace.step("bank: accounts") as d:
+            try:
+                held = self._base._bank.accounts(session.customer_id)
+            except BankUnavailable:
+                d["result"] = "unavailable"
+                return Reply(ReplyKind.UNAVAILABLE, replies.NO_ACCOUNT_DATA)
+            d["result"] = f"{len(held)} accounts"
+        kind = meant.details.get("account")
+        shown = [a for a in held if a.kind == kind] or held
+        taken = self.talker.amounts_in(meant.details.get("minus", "")) & self.talker.amounts_in(text)
+        if len(taken) == 1:
+            return Reply(ReplyKind.CHAT, replies.left(shown, taken.pop()), accounts=tuple(shown))
+        if not held:
+            return Reply(ReplyKind.BALANCE, replies.NO_ACCOUNTS)
+        said = replies.balance(shown) if not kind or shown != held or len(held) == 1 else replies.account_not_held("ይህ ሂሳብ")
+        return Reply(ReplyKind.BALANCE, said, accounts=tuple(shown))

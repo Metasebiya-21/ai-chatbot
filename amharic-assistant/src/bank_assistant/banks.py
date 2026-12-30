@@ -35,3 +35,7 @@ class Banks:
     def digits(self, bank: str | None) -> tuple[int, ...]:
         """The usual lengths at a bank; None is the customer's own. Empty: not known."""
         return self._own if bank is None else self._digits.get(fold(bank), ())
+
+    def count(self, text: str) -> int:
+        """How many different other banks a message names."""
+        return sum(bool(said.search(text)) for _, said in self._said)
