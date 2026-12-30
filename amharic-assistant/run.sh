@@ -65,7 +65,7 @@ if [ -n "$spoken" ] && { [ ! -d "$P/clips" ] || [ "$spoken" -nt "$P/clips/index.
   rm -rf "$P/new-clips"
 fi
 
-# Newer money advice, in a small file of its own as well.
+# Newer money advice, bank answers and names, in a small file of their own as well.
 newer=$(ls -td "$HOME"/Downloads/*advice-update* 2>/dev/null | head -1 || true)
 if [ -n "$newer" ] && [ "$newer" -nt "$P/advice.py" ]; then
   rm -rf "$P/new-advice"; mkdir -p "$P/new-advice"
@@ -74,10 +74,11 @@ if [ -n "$newer" ] && [ "$newer" -nt "$P/advice.py" ]; then
   if [ -n "$found" ] && [ -f "$(dirname "$found")/advice-entries-draft.json" ] && [ -f "$(dirname "$found")/documents_grader.py" ]; then
     cp "$(dirname "$found")"/{advice-entries-draft.json,documents_grader.py,advice.py} "$P"/; touch "$P/advice.py"
     if [ -f "$(dirname "$found")/names.json" ]; then cp "$(dirname "$found")/names.json" "$P"/; fi
+    if [ -f "$(dirname "$found")/documents.json" ]; then cp "$(dirname "$found")/documents.json" "$P"/; fi
     if [ -f "$(dirname "$found")/banks.json" ]; then cp "$(dirname "$found")/banks.json" "$P"/; fi
-    echo "Money advice updated from $newer"
+    echo "Answers and names updated from $newer"
   else
-    echo "$newer could not be used, so the money advice stays as it was. Download it again."
+    echo "$newer could not be used, so answers and names stay as they were. Download it again."
   fi
   rm -rf "$P/new-advice"
 fi
