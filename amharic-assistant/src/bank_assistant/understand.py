@@ -28,6 +28,8 @@ WAYS = {"this bank": flows.OWN, "other bank": flows.OTHER, "phone": flows.PHONE,
 SAY_WAY = {v: k for k, v in WAYS.items()}
 TAPPED = {o.say: way for o, way in zip(replies.WAYS, (flows.OWN, flows.OTHER, flows.PHONE))}
 FAILED = (OSError, RuntimeError, KeyError, ValueError)
+# "not", "wrong", "but", "wait": no yes to money when one of these is in it.
+AGAINST = re.compile(r"(?:^|\s)(?:አይ|አይደለም|ግን|ቆይ|ቆዪ|ቆዩ|ገና|በኋላ|ብቻ)(?=\W|$)|ስህተት|ተሳስ|ሳይሆን|አይደለ|አልፈልግ|ይቅር|ከሆነ|[?？]|ወይ(?=\W|$)|ወይስ")
 NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
 
@@ -84,16 +86,9 @@ class Understanding:
             return self._stopped(session, before, trace)
         yes, no = YES.fullmatch(bare), NO.fullmatch(bare)
         if task.asked == flows.REVIEW and yes:
-            session.task, session.closed = None, True
-            with trace.step("task", kind=task.kind, asked="confirmed, nothing sent"):
-                return self._said(session, before, "yes", Reply(ReplyKind.CHAT, replies.CONFIRMED))
+            return self._said(session, before, "yes", self._confirmed(session, trace))
         if task.asked == "check" and (yes or no):
-            task.details.pop("spelled", None)
-            if yes:
-                task.details["sure"] = task.details["number"]
-                return self._said(session, before, "yes", self._step(session, {}, trace))
-            del task.details["number"]
-            return self._said(session, before, "no", self._step(session, {}, trace, flows.NUMBER))
+            return self._said(session, before, "yes" if yes else "no", self._checked_number(session, bool(yes), trace))
         if text in TAPPED and task.kind == "transfer":
             return self._said(session, before, f"send | way: {SAY_WAY[TAPPED[text]]}", self._step(session, {"way": TAPPED[text]}, trace))
         if text == replies.RESUME.say:
@@ -102,8 +97,32 @@ class Understanding:
             number, rest, spelled, unclear = self.talker.number_in(text, True)
             if number and not re.search(r"\w\w", re.sub(r"\d|[\W_]", " ", rest)):  # nothing but the number
                 reading = self._numbered({}, number, spelled, text, task)
+                session.numbers = [*session.numbers, number][-5:]
                 return self._said(session, before, "send | number: given", self._step(session, reading.details, trace, reading.unclear))
         return None
+
+    def _confirmed(self, session: Session, trace: Trace) -> Reply:
+        task, session.task, session.closed = session.task, None, True
+        with trace.step("task", kind=task.kind, asked="confirmed, nothing sent"):
+            return Reply(ReplyKind.CHAT, replies.CONFIRMED)
+
+    def _checked_number(self, session: Session, right: bool, trace: Trace) -> Reply:
+        details = session.task.details
+        details.pop("spelled", None)
+        if right:
+            details["sure"] = details["number"]
+            return self._step(session, {}, trace)
+        details.pop("number")
+        return self._step(session, {}, trace, flows.NUMBER)
+
+    def _says_no(self, text: str) -> bool:
+        """A word against it, or anything new: a number in digits or words. Then no yes counts, whatever the model understood."""
+        return bool(AGAINST.search(text) or DONT.search(text) or STOP.search(text) or heard_dont(text) or re.search(r"\d", text)
+                    or self.talker.amounts_in(text) or self.talker.number_in(text, False)[0])
+
+    def _agrees(self, text: str) -> bool:
+        """The last yes, in a longer sentence than the short ones in YES: the model heard a yes, the word is there and nothing speaks against it."""
+        return any(YES.fullmatch(w) for w in re.findall(r"\w+", text)) and not self._says_no(text)
 
     def _stopped(self, session: Session, before: str, trace: Trace) -> Reply:
         with trace.step("task", asked="cancelled"):
@@ -158,7 +177,11 @@ class Understanding:
             with trace.step("task", asked="cancelled"):
                 return Reply(ReplyKind.CHAT, replies.CANCELLED, options=self.start)
         if want in ("yes", "no"):
-            if task:  # not the exact words, so nothing goes on: the same question or card again
+            if task and task.asked == "check":  # the card with this number still comes after it, and waits for its own yes
+                return self._checked_number(session, want == "yes" and not self._says_no(text), trace)
+            if task and task.asked == flows.REVIEW and want == "yes" and self._agrees(text):
+                return self._confirmed(session, trace)
+            if task:  # the same question or card again
                 again = self._step(session, {}, trace)
                 again.text = f"{again.text} {replies.SAY_YES}" if task.asked == flows.REVIEW else again.text
                 return again
@@ -240,6 +263,13 @@ class Understanding:
         new = fresh and task and task.details
         if fresh:
             task = session.task = flows.Task(kind)
+        if "number" in reading.details:
+            session.numbers = [*session.numbers, reading.details["number"]][-5:]
+        elif said.get("number") == "before" and "number" not in task.details and session.numbers:
+            # "The one I gave you": the last number of this chat. It is read back, because it was given for something else since.
+            reading = flows.Reading(kind, {**reading.details, "number": session.numbers[-1], "spelled": "yes"}, unclear=reading.unclear)
+        if (old := task.details.get("recipient")) and "recipient" in reading.details and "number" in task.details and _one_letter(old, reading.details["recipient"]):
+            task.details["recipient"] = reading.details.pop("recipient")  # the name was only misheard, so the number stays; the card shows both
         for name in gone:  # "that is wrong" or "I do not know it"
             for n in {"number": ("number", "spelled", "sure"), "way": ("way", "bank", "wallet", "number", "spelled")}.get(name, (name,)):
                 task.details.pop(n, None)
@@ -248,7 +278,8 @@ class Understanding:
         if new:
             reply.text = f"{replies.NEW_TRANSFER} {reply.text}"
         if "number" in gone and task.asked == "number" and task.kind == "transfer":
-            reply.options = (*(o for o in replies.WAYS if TAPPED[o.say] != task.details.get("way")), *reply.options)
+            if task.details.get("way") in (flows.OWN, flows.OTHER):
+                reply.text, reply.options = replies.NO_NUMBER, (replies.WAYS[2], *reply.options)
         return reply
 
     @staticmethod
@@ -260,6 +291,8 @@ class Understanding:
         found, unclear = {}, None
         gone = [{"to": "recipient"}.get(k, k) for k, v in said.items() if v == "?"]
         said = {k: v for k, v in said.items() if v != "?"}
+        if "number" in gone and (task is None or task.asked not in ("number", "check", flows.REVIEW)):
+            gone.remove("number")  # it was not asked for yet, so not having it means nothing
         told = fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))
         asked = task.asked if task else None
         number, rest, spelled, muddled = self.talker.number_in(text, asked == "number")
@@ -333,6 +366,8 @@ class Understanding:
                 return Reply(ReplyKind.UNAVAILABLE, replies.NO_ACCOUNT_DATA)
             d["result"] = f"{len(held)} accounts"
         kind = meant.details.get("account")
+        if kind != (balances.account_kind(text) or ("",))[0]:  # one account alone only when the customer named it
+            kind = None
         shown = [a for a in held if a.kind == kind] or held
         taken = self.talker.amounts_in(meant.details.get("minus", "")) & self.talker.amounts_in(text)
         if len(taken) == 1:
@@ -341,3 +376,12 @@ class Understanding:
             return Reply(ReplyKind.BALANCE, replies.NO_ACCOUNTS)
         said = replies.balance(shown) if not kind or shown != held or len(held) == 1 else replies.account_not_held("ይህ ሂሳብ")
         return Reply(ReplyKind.BALANCE, said, accounts=tuple(shown))
+
+
+def _one_letter(a: str, b: str) -> bool:
+    """The same name but for one letter or one vowel, as speech recognition mishears it."""
+    a, b = fold(a), fold(b)
+    if a == b or abs(len(a) - len(b)) > 1 or min(len(a), len(b)) < 3:
+        return a == b
+    i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return a[i + 1:] == b[i + 1:] or a[i + 1:] == b[i:] or a[i:] == b[i + 1:]

@@ -13,7 +13,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
-from bank_assistant.adapters.oracle import SLOT, Oracle
+from bank_assistant.adapters.oracle import READ, SLOT, Oracle
 from bank_assistant.models import Document
 from bank_assistant.names import Names
 
@@ -21,11 +21,17 @@ WANTS = ("talk", "ask", "advice", "balance", "send", "bill", "airtime", "block",
 SPEAKS = ("talk", "ask", "again")  # the model writes the reply; for everything else code does
 GRAMMAR = r'''root ::= speaks | acts
 speaks ::= ("talk" | "again" | "ask | pages: " number (", " number){0,4}) "\n" [^\n|]+
-acts ::= "advice" | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" detail* | "bill" detail* | "airtime" detail*
+acts ::= "advice" | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" to? amount? way? bank? wallet? given? | "bill" bill? amount? | "airtime" to? amount? given?
 account ::= " | account: " ("savings" | "current" | "child")
 minus ::= " | minus: " words
-detail ::= " | to: " words | " | amount: " words | " | way: " ("this bank" | "other bank" | "phone" | "wallet") | " | bank: " words | " | wallet: " words | " | number: " ("given" | "?") | " | bill: " words
-words ::= [^|\n]{1,60}
+to ::= " | to: " words
+amount ::= " | amount: " words
+way ::= " | way: " ("this bank" | "other bank" | "phone" | "wallet" | "?")
+bank ::= " | bank: " words
+wallet ::= " | wallet: " words
+given ::= " | number: " ("given" | "before" | "?")
+bill ::= " | bill: " words
+words ::= [^|\n]{1,40}
 number ::= [0-9]{1,3}
 '''
 LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in one step, because the rest is then read again
@@ -50,13 +56,14 @@ class Mind(Oracle):
         self._strength = strength
 
     def warm_up(self) -> None:
-        key = f"{self._model.model_id}{self._strength}{self._system}"
+        upto = self._system.rfind(self._pages[-1].text)  # the pages come first, so other instructions after them can use the same copy
+        key = f"{self._model.model_id}{self._strength}{self._system[:upto]}"
         name = f"mind-{hashlib.sha256(key.encode()).hexdigest()[:16]}.bin"
         self._model.complete([{"role": "user", "content": "ሰላም"}], 1, self._strength, SLOT)  # sets the add-on first, or the slot is emptied
-        loaded = self._model.slot(SLOT, "restore", name)
+        loaded = self._model.slot(SLOT, "restore", name, READ)
         self._say([{"role": "user", "content": "ሰላም"}], 1)
         if not loaded:
-            self._model.slot(SLOT, "save", name)
+            self._model.slot(SLOT, "save", name, READ)
         self._check("ሰላም", (), "")
 
     def understand(self, chat: list[dict[str, str]], text: str) -> Meant:

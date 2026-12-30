@@ -581,7 +581,7 @@ class GemmaTalker:
         request = urllib.request.Request(f"http://127.0.0.1:{self._chat.PORT}/slots/{slot}?action={action}",
                                          json.dumps({"filename": name}).encode(), {"Content-Type": "application/json"})
         try:
-            with self._lock, urllib.request.urlopen(request, timeout=300) as r:
+            with self._lock, urllib.request.urlopen(request, timeout=900) as r:
                 return json.load(r).get("n_restored" if action == "restore" else "n_saved", 0) >= at_least
         except (OSError, ValueError):
             return False
@@ -626,7 +626,7 @@ class GemmaTalker:
             body["id_slot"] = slot
         request = urllib.request.Request(f"http://127.0.0.1:{self._chat.PORT}/v1/chat/completions",
                                          json.dumps(body).encode(), {"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=300) as r:
+        with urllib.request.urlopen(request, timeout=900) as r:
             return json.load(r)["choices"][0]
 
     def close(self) -> None:

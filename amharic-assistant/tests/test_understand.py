@@ -1,0 +1,171 @@
+"""The model understands first; code decides about money. Uses a stand-in model, so these check what must hold whatever it writes.
+All names and numbers are made up."""
+
+import re
+
+import pytest
+
+from bank_assistant import flows, replies
+from bank_assistant.adapters.mind import GRAMMAR, Mind, shorten
+from bank_assistant.amharic import spells_number
+from bank_assistant.models import Document, ReplyKind
+from bank_assistant.understand import Understanding
+from test_assistant import Chat
+
+K = ReplyKind
+PAGE = Document("card", "ካርድ ማገድ", "ካርዱን በመተግበሪያው ማገድ ይችላሉ።", "1", "public")
+NUMBER = "1000200099881"
+
+
+class Model:
+    """Answers with the lines it was given, in order."""
+    model_id, sure = "m", 0.9
+
+    def __init__(self, *said):
+        self.said, self.asked = list(said), []
+
+    def complete(self, messages, max_tokens, scale, slot, grammar):
+        assert grammar == GRAMMAR
+        self.asked.append(messages)
+        return self.said.pop(0)
+
+    def judge(self, prompt):
+        return {"yes": self.sure, "no": 1 - self.sure}
+
+    def numbers(self, text):
+        return {int(n) for n in re.findall(r"\d+", text.replace(",", ""))}
+
+    def amounts_in(self, text):
+        return self.numbers(text)
+
+    def number_in(self, text, asked):
+        m = re.search(r"\d{8,}", text)
+        return (m[0], text.replace(m[0], ""), False, False) if m else (None, text, False, spells_number(text))
+
+    amount_cut = staticmethod(lambda text: False)
+    checked = staticmethod(lambda reading, text, task: reading)
+    is_phone = staticmethod(lambda n: bool(re.fullmatch(r"09\d{8}", n)))
+    allowed = staticmethod(lambda history, reply: None)
+    must_warn = despair = staticmethod(lambda text: None)
+
+
+def talk(*said, sure=0.9):
+    model, chat = Model(*said), Chat()
+    model.sure = sure
+    chat.assistant = Understanding(Mind(model, [PAGE], None, "{names}{pages}", 0), model, chat.assistant)
+    chat.model = model
+    return chat
+
+
+def test_a_transfer_step_by_step_and_only_an_exact_yes_ends_it():
+    chat = talk("send | to: አበበ | amount: 150 ብር", "send | way: this bank", "yes")
+    assert chat("ለአበበ 150 ብር ላክ").text == replies.ASK["way"]
+    assert chat("እዚሁ ባንክ ነው").text == replies.ASK["number"]
+    card = chat(NUMBER)  # code reads it, the model is not asked
+    assert card.kind is K.PREPARED and dict(card.card.rows)[replies.ROWS["amount"]] == "150 ብር"
+    again = chat("አዎ ግን ቆይ")
+    assert again.kind is K.PREPARED and chat.session.task  # the model said yes, the customer's words are not a plain yes
+    assert chat("አዎ").text == replies.CONFIRMED and chat.session.task is None
+
+
+def test_what_the_customer_did_not_say_is_asked_for():
+    chat = talk("send | to: ከበደ | amount: 500 ብር | way: this bank")
+    assert chat("ለአበበ 150 ብር ላክ").text == replies.ASK["recipient"]
+    assert not chat.session.task.details.keys() & {"recipient", "amount"}
+
+
+@pytest.mark.parametrize("text", ["አትላክ", "ተወው", "አተላከው"])
+def test_stop_never_waits_for_the_model(text):
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank")
+    chat("ለአበበ 150 ብር በዚሁ ባንክ ላክ")
+    chat(NUMBER)
+    assert chat(text).text == replies.CANCELLED and chat.session.task is None and len(chat.model.asked) == 1
+
+
+def test_another_person_never_gets_the_first_ones_number():
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | to: ሰብለ")
+    chat("ለአበበ 150 ብር በዚሁ ባንክ ላክ")
+    chat(NUMBER)
+    assert chat("ይቅርታ ለሰብለ ነው").text == replies.ASK["number"] and "number" not in chat.session.task.details
+
+
+def test_a_second_order_starts_anew_and_says_so():
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | to: ሰብለ | amount: 200 ብር")
+    chat("ለአበበ 150 ብር በዚሁ ባንክ ላክ")
+    assert chat("ለሰብለ 200 ብር ላክ").text.startswith(replies.NEW_TRANSFER)
+    assert chat.session.task.details == {"recipient": "ሰብለ", "amount": "200"}
+
+
+def test_a_number_that_is_wrong_is_asked_for_again():
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | number: ?")
+    chat("ለአበበ 150 ብር በዚሁ ባንክ ላክ")
+    chat(NUMBER)
+    assert chat("ቁጥሩ ልክ አይደለም").text == replies.NO_NUMBER and "number" not in chat.session.task.details
+
+
+def test_a_pin_never_reaches_the_model():
+    chat = talk()
+    assert chat("ፒኔ 4821 ነው").kind is K.REFUSED
+    assert not chat.model.asked and not chat.session.chat
+
+
+def test_the_model_sees_no_long_number_and_no_balance():
+    chat = talk("balance", "talk\nእሺ።")
+    assert chat("ቀሪ ሂሳቤ ስንት ነው").kind is K.BALANCE
+    chat(f"ሂሳቡ {NUMBER} ነው")
+    seen = str(chat.model.asked)
+    assert "18,450" not in seen and "18450" not in seen and NUMBER not in seen and "«13-digit number»" in seen
+
+
+def test_what_is_left_is_worked_out_by_code():
+    assert "13,450.75" in talk("balance | minus: 5000 ብር")("5000 ብር ባወጣ ስንት ይቀረኛል").text
+
+
+def test_a_reply_that_the_pages_do_not_hold_is_not_shown():
+    chat = talk("ask | pages: 1\nካርዱ በ5 ደቂቃ ይታገዳል።", "ask | pages: 1\nካርዱ በ5 ደቂቃ ይታገዳል።")
+    reply = chat("ካርድ እንዴት ይታገዳል")
+    assert reply.text == PAGE.text and any("refused" in s for s in reply.trace)
+
+
+def test_a_question_half_way_keeps_the_transfer():
+    chat = talk("send | to: አበበ | amount: 150 ብር", "ask | pages: 1\nካርዱን በመተግበሪያው ማገድ ይችላሉ።", "send | way: this bank")
+    chat("ለአበበ 150 ብር ላክ")
+    reply = chat("ካርድ እንዴት ይታገዳል")
+    assert reply.kind is K.ANSWER and replies.RESUME in reply.options
+    assert chat("እዚሁ ባንክ ነው").text == replies.ASK["number"]
+
+
+def test_airtime_for_oneself_needs_no_number():
+    reply = talk("airtime | to: self | amount: 100 ብር")("የ100 ብር ካርድ ሙላልኝ")
+    assert reply.kind is K.PREPARED and reply.card.service == replies.SERVICE["airtime"]
+
+
+def test_an_old_part_of_a_long_chat_goes_in_whole_turns():
+    chat = [{"role": r, "content": "ሀ" * 100} for _ in range(60) for r in ("user", "assistant")]
+    shorten(chat)
+    assert chat[0]["role"] == "user" and len(chat) == 60
+
+
+def carded(*said):
+    chat = talk("send | to: መሰለ | amount: 200 ብር | way: this bank", *said)
+    chat("ለመሰለ 200 ብር በዚሁ ባንክ ላክ")
+    assert chat(NUMBER).kind is K.PREPARED
+    return chat
+
+
+def test_a_yes_in_a_longer_sentence_counts():
+    assert carded("yes")("አዎ ትክክል ነው የባንክ ሂሳብ ቁጥሩ ትክክል ነው").text == replies.CONFIRMED
+
+
+@pytest.mark.parametrize("text", ["አዎ ግን 300 ብር ይሁን", "ትክክል አይደለም", "አዎ ቆይ", "አትክልት ነው", "አዎ በኋላ ላክ", "ትክክል ነው?"])
+def test_the_model_alone_cannot_say_yes(text):
+    chat = carded("yes")
+    assert chat(text).text != replies.CONFIRMED and chat.session.task
+
+
+def test_one_letter_of_the_name_keeps_the_number_and_another_name_does_not():
+    chat = carded("send | to: መሰሉ", "send | to: አበበ", "send | number: before", "yes")
+    assert dict(chat("ስሙ መሰሉ ነው").card.rows)[replies.ROWS["recipient"]] == "መሰሉ"
+    assert chat("ለአበበ ነው").text == replies.ASK["number"]
+    assert NUMBER[:4] in chat("ቅድም የሰጠሁህ ቁጥር ነው").text and chat.session.task.asked == "check"
+    assert chat("አዎን ልክ ነው").kind is K.PREPARED

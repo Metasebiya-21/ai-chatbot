@@ -92,6 +92,7 @@ ASK = {
 WHICH_BANK = "በዚሁ ባንክ ሂሳብ ነው ወይስ ወደ ሌላ ባንክ?"
 BOTH_BANKS = "ሁለቱንም ሰማሁ። "
 NOT_AN_ACCOUNT = "ይህ ስልክ ቁጥር ይመስላል። እባክዎ የተቀባዩን የሂሳብ ቁጥር ይንገሩኝ፣ ወይም በስልክ ቁጥር ልላክ?"
+NO_NUMBER = "የሂሳብ ቁጥሩን ካላወቁ በስልክ ቁጥር መላክ እንችላለን። ካወቁት ደግሞ ትክክለኛውን ቁጥር ይንገሩኝ።"  # it was wrong, or the customer does not have it
 NUMBER_UNCLEAR = "ቁጥሩን በደንብ አልሰማሁትም። እባክዎ ቁጥሮቹን አንድ በአንድ ይንገሩኝ።"
 # A number is read back digit by digit (spoken.py): only the customer can tell that a digit is missing.
 CHECK_NUMBER = "የሰማሁት ቁጥር {number} ነው። ትክክል ነው?"
