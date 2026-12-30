@@ -58,6 +58,10 @@ class Names:
             return ""
         return " ".join(self._about[k] for k, said in named.items() if said and k in self._about)
 
+    def all(self) -> str:
+        """What the bank, its app and its other product are called, in sentences."""
+        return " ".join(self._about.values()) or f"የባንኩ ስም {self.bank}፣ የመተግበሪያው ስም {self.app} ነው።"
+
     def usual(self, text: str) -> str:
         if self._product:
             text = self._product.sub(lambda m: f"{m['to'] or ''}{m['of'] or ''}{self.product}{m['end']}", text)

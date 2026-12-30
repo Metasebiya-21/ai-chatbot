@@ -49,8 +49,11 @@ class ChatterboxVoice:
         s3gen.inference = self._remember_tokens
         self._sample = self._tts.model.t3.inference
         if not torch.cuda.is_available():  # on one processor the answers go first (turns.py)
-            for steps in (self._tts.model.t3.tfmr, s3gen.flow.decoder.estimator):
-                steps.register_forward_pre_hook(turns.give_way)
+            # Each layer, not only each step: reading a long sentence or making the wave is one step of many seconds.
+            for part in (self._tts.model.t3, s3gen):
+                for layer in part.modules():
+                    if not any(True for _ in layer.children()) and any(True for _ in layer.parameters(recurse=False)):
+                        layer.register_forward_pre_hook(turns.give_way)
         self._tts.model.t3.inference = self._sample_within_limit
 
     def _sample_within_limit(self, **kwargs):
@@ -66,6 +69,7 @@ class ChatterboxVoice:
         import soundfile
 
         parts = []
+        turns.wait_for_quiet()
         with self._lock:
             for sentence in sentences(gemination.mark(text, self._doubled)):
                 parts += [self._sentence(sentence, seed), np.zeros(GAP, dtype="float32")]

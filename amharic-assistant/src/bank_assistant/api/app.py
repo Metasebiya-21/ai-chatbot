@@ -346,12 +346,19 @@ def _default_app() -> FastAPI:
             grader = partial(GradedDocuments, partial(documents_grader.Advice, talker.complete, talker.judge), grades=grader_a,
                              judge=talker.judge, complete=talker.complete, checks_answer=checks)
             switches = {"documents": grader_a, **switches}
+    expert = None
+    if talker and documents and _switched_on("ASSISTANT_EXPERT", "on"):
+        if talker.slots > 1:
+            from bank_assistant.adapters.oracle import Oracle
+            expert = partial(Oracle, talker)
+        else:
+            print("The expert on the documents is off: start llama-server with -np 2 and a longer -c (see run.sh).", flush=True)
     assistant = build_assistant(data, bank, audit, talker=talker, reader=talker, adviser=adviser, grader=grader,
                                 documents_file=Path(documents) if documents else None,
                                 names=Names.load(Path(names)) if (names := os.getenv("ASSISTANT_NAMES")) else None,
-                                banks=Banks.load(Path(banks)) if (banks := os.getenv("ASSISTANT_BANKS")) else None)
+                                banks=Banks.load(Path(banks)) if (banks := os.getenv("ASSISTANT_BANKS")) else None, expert=expert)
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
-                      switches, checks, [m.warm_up for m in (talker, assistant.grader, adviser) if m])
+                      switches, checks, [m.warm_up for m in (talker, assistant.expert, assistant.grader, adviser) if m])
 
 
 app = _default_app()

@@ -129,6 +129,7 @@ class Session:
     card_shown: bool = False  # the chat model has shown its request as a card, so a yes confirms it
     closed: bool = False  # a request was just cancelled or finished, so a bare "yes" or "send" has nothing to act on
     talking: bool = False  # the chat model wrote the last reply, so a short answer belongs to it
+    explaining: bool = False  # the last reply explained the knowledge base, so a short message goes on with it
     misses: int = 0  # requests in a row that were not understood or not answered
     # Grader A as set on the testers' switches: for bank documents and for advice. None: as the server was started.
     grade_documents: bool | None = None

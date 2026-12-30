@@ -69,6 +69,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_ADVICE_FILE` | Python file with the advice entries and the two graders: `make(complete, judge)`, or `make(complete, judge, entail)` to use the NLI model itself. `documents_grader.py` beside it, with `Advice(complete, judge, entries)`, searches and grades the documents; without it the advice file does. Only used together with the chat model |
 | `ASSISTANT_GRADER_A`, `ASSISTANT_GRADER_B` | `on` or `off`. **By default A is off and B is on** (decided for the demo). Keep the code of both. Testers can switch A on the screen, separately for bank answers and advice; the choice goes with each `/api/ask` as `grade_documents` and `grade_advice` |
 | `ASSISTANT_CHAT_SEARCH` | `on` (default) or `off`. Whether a question about the chat also gets the 5 closest earlier messages of that same chat, or only the facts and the last 5 messages |
+| `ASSISTANT_EXPERT` | `on` (default) or `off`. The expert (`adapters/oracle.py`): plain Gemma has all documents in its instructions and explains them in its own words. Needs `ASSISTANT_DOCUMENTS` and a llama-server with two slots, as `run.sh` starts it (`-c 18432 -np 2 --kv-unified`) |
 | `ASSISTANT_NLI_DIR` | Folder with `model.onnx` and `tokenizer.json` of an NLI model. It then does grader B's check instead of the chat model, sentence by sentence (`ASSISTANT_NLI_BY_SENTENCE`, `on` by default). Needs the `check` extra and 1.1 GB of memory. `run.sh` uses `private/nli` if it is there |
 | `ASSISTANT_CHECK_ANSWER` | `on` or `off` (default). "Answer or say not found": before a document is quoted, plain Gemma gets only its text and either answers or says that the answer is not there. Then the customer is told so, or, if the message is a worry about money and no question about the bank, gets the approved advice. Gemma's wording is never shown. Testers can switch it on the screen (`check_answer`) |
 | `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
@@ -122,6 +123,14 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
 3. **About** (`about_service`): a question about the bank gets a document, titles to tap or "no answer", never the
    model's own knowledge or general advice.
 
+**The expert** (`adapters/oracle.py`, `_explain`): broad questions, "tell me about ...", questions about the bank, and short messages
+after an explanation (`_goes_on`) go to plain Gemma, which has every public document and the last 8 messages in front of it.
+It names the pages it used. A reply is shown only if every number in it is in those pages and grader B's question says that nothing was
+added; otherwise the page itself is quoted, or titles are offered. An exact title is still quoted at once, and "I am not sure" is the last
+resort. The documents (about 10,000 tokens for 108 pages) stay in llama-server's slot 1, which nothing else may use: call the model through
+`complete(..., slot=0)`. They are read once, about 2 minutes on 4 CPU cores, and kept in `private/kept/` for the next start. A changed
+document or instruction means reading them again. A reply takes about 8 to 20 seconds without a GPU, nearly all of it writing.
+
 `_with_talker` runs after the rules. The model only replies to greetings, other services such as airtime, and messages the
 rules could not place. Balances, quoted documents, refusals, lost cards, spending and
 any question that a document is near stay with the rules, because the model made up a bank service when asked about one.
@@ -162,7 +171,7 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
   the chat model's words are never recorded.
 - Without a GPU, Hohe takes about 2 to 6 seconds a clip, and Chatterbox about 50 seconds for one balance.
 - **Answers go first** (`turns.py`): without a GPU the voice stops between two steps while an answer is being made (90 seconds
-  at most for one speech), and gives up when the listener has gone.
+  at most for one speech), and gives up when the listener has gone. New speech is begun only after 2.5 quiet seconds.
 - The voice model adds an inaudible watermark to its audio. Leave it in.
 
 ### Files
@@ -171,6 +180,7 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 |---|---|
 | `assistant.py` | The order of decisions. Start here |
 | `ports.py` | A Protocol for each replaceable part. To swap a model or the bank API, write an adapter and wire it in `build.py` (speech and voice: `api/app.py`) |
+| `adapters/oracle.py` | The expert: explains the whole knowledge base, and checks each explanation |
 | `facts.py` | The list of facts about one chat: how it is updated, searched and asked |
 | `memory.py` | Whether a message asks about something said earlier in the chat |
 | `models.py` | Data shared by every part: `Route`, `ReplyKind`, `Reply`, `Session`, `Trace` |

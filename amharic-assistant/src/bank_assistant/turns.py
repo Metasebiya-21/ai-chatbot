@@ -13,9 +13,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+QUIET = 2.5  # seconds without a message before new speech is begun: a customer who goes on writing never waits for it
 LONGEST = 90.0  # seconds one speech stands back in all, so that a busy server still speaks
 _changed = threading.Condition()
-_answering = 0
+_answering, _last = 0, 0.0
 
 
 class Stopped(Exception):
@@ -32,7 +33,7 @@ _speech: ContextVar[Speech | None] = ContextVar("speech", default=None)
 
 @contextmanager
 def answering() -> Iterator[None]:
-    global _answering
+    global _answering, _last
     with _changed:
         _answering += 1
     try:
@@ -40,6 +41,7 @@ def answering() -> Iterator[None]:
     finally:
         with _changed:
             _answering -= 1
+            _last = time.monotonic()
             _changed.notify_all()
 
 
@@ -50,6 +52,17 @@ def speaking(speech: Speech) -> Iterator[None]:
         yield
     finally:
         _speech.reset(before)
+
+
+def wait_for_quiet() -> None:
+    """Before new speech is begun."""
+    if (speech := _speech.get()) is None:
+        return
+    give_way()
+    while (left := _last + QUIET - time.monotonic()) > 0:
+        if speech.stop.wait(left):
+            raise Stopped
+        give_way()
 
 
 def give_way(*_: object) -> None:

@@ -100,6 +100,14 @@ class Adviser(Protocol):
         ...
 
 
+class Expert(Protocol):
+    """Optional: knows every public document and explains them in its own words, with the conversation in mind."""
+
+    def explain(self, session_id: str, text: str) -> Any | None:
+        """text, pages (the documents it used), holds (False: it said something that they do not) and check."""
+        ...
+
+
 class DocumentGrader(Protocol):
     """Optional second look at the documents by the chat model: find picks by meaning, fits is grader A.
 

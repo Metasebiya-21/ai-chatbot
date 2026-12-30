@@ -49,8 +49,8 @@ To stop it, press Control and C in the Terminal window. To get the newest code, 
 ## What to expect
 
 - After a start, Gemma first reads its instructions and the whole list of answers. "Ready" appears when that is done, after
-  about a minute on our 4-core test computer. After that a bank question took 1 to 6 seconds and money advice 10 to 30. Your Mac
-  may be faster or slower.
+  about 3 minutes on our 4-core test computer the first time, and about 2 minutes later. A changed list of answers is read again. After that an
+  explanation took 8 to 20 seconds and money advice 10 to 30. Your Mac may be faster or slower.
 - Fixed replies and the bank's answers are recorded in advance and play at once. Balances, names and what Gemma writes are
   made fresh.
 - The voice is slow without a graphics card when it makes something fresh: on our test computer a reply of two or three sentences took about 70 seconds to

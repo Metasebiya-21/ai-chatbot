@@ -309,6 +309,26 @@ turns. It fills in a request as a card to look at, and no code can send it. Bala
 cards, spending and any question that a document is near stay with the rules. If the model fails, the fixed reply is used.
 Its own replies are not checked against a document, so they can be wrong.
 
+**The expert** explains the bank's documents in its own words (`adapters/oracle.py`, `ASSISTANT_EXPERT`, on by default).
+Plain Gemma has every public document in its instructions, together with the last 8 messages. So it can give an overview of
+everything, explain one subject, answer "and the second one?", and combine several documents.
+
+```mermaid
+flowchart LR
+    Q["A question about the bank,<br/>or a short message<br/>after an explanation"] --> E["Plain Gemma with<br/>all documents and the<br/>last 8 messages"]
+    E --> N{"Every number<br/>in the pages<br/>it names?"}
+    N -- yes --> G{"Nothing added?<br/>(grader B's question)"}
+    G -- yes --> S["Its explanation, with the<br/>pages to tap"]
+    N -- no --> D["The page's own words,<br/>or titles to tap"]
+    G -- no --> D
+```
+
+- 108 documents are about 10,000 tokens. They are read once (about 2 minutes on 4 CPU cores), stay loaded in a slot of
+  llama-server that nothing else uses, and are kept on the disk for the next start. This works up to a few hundred documents; a larger
+  collection needs a search in front of it again.
+- Transfers, balances, lost cards, PINs, scam warnings, money advice and questions about the chat itself do not go to it.
+- The check can miss an addition, and it does not notice an answer that is true but beside the question.
+
 **Advice and a second search** can be added with an advice file. Money advice is worded from the closest entry. The model
 also picks a document from the list of titles, which is quoted only if the word search ranked it in its top 3; otherwise
 titles are offered to tap.

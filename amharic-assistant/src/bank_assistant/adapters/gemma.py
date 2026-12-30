@@ -176,6 +176,7 @@ class GemmaTalker:
         self._talks: dict[str, object] = {}
         self._memory = threading.Lock()  # for _talks. Never held while the model works, so a fixed reply does not wait for it
         self._server = self._chat.start()
+        self.slots, self.model_id = self._about_server()
         self._chat.model = self._model  # the same request as the private code makes, but in the add-on's own slot
         self._news, self._newest = threading.Event(), 0.0
         threading.Thread(target=self._compact, daemon=True).start()
@@ -505,10 +506,41 @@ class GemmaTalker:
         spelled = self._chat.money.spell(text)
         return bool(self._chat.sums.looks_like_one(spelled) or self._chat.money.numbers(spelled) and "ስንት" in text)
 
+    def _about_server(self) -> tuple[int, str]:
+        """How many conversations llama-server keeps ready side by side, and which model it runs."""
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self._chat.PORT}/props", timeout=30) as r:
+                props = json.load(r)
+            return int(props.get("total_slots", 1)), f"{props.get('model_path')} {props.get('build_info')}"
+        except (OSError, ValueError):
+            return 1, ""
+
+    def slot(self, slot: int, action: str, name: str) -> bool:
+        """Save what a slot has read to the disk, or load it again. False when the server was not given a folder for it."""
+        request = urllib.request.Request(f"http://127.0.0.1:{self._chat.PORT}/slots/{slot}?action={action}",
+                                         json.dumps({"filename": name}).encode(), {"Content-Type": "application/json"})
+        try:
+            with self._lock, urllib.request.urlopen(request, timeout=300) as r:
+                return bool(json.load(r).get("n_restored" if action == "restore" else "n_saved"))
+        except (OSError, ValueError):
+            return False
+
+    def numbers(self, text: str) -> set[int]:
+        """Every number in a text, in digits or words."""
+        text = _whole_thousands(re.sub(r"(?<=\d),(?=\d{3})", "", text))
+        return {n for n in self._chat.money.numbers(text) if n} | {int(n) for n in re.findall(r"\d+", text)}
+
+    def conversation(self, session_id: str) -> list[dict[str, str]]:
+        """What both sides said lately, oldest first, without the rows of a card."""
+        with self._memory:
+            talk = self._talks.get(session_id)
+            history = list(talk.history) if talk else []
+        return [{"role": m["role"], "content": m["content"].partition("\n>>")[0]} for m in history]
+
     def complete(self, messages: list[dict[str, str]], max_tokens: int = 200,
-                 scale: float | None = None) -> str:
+                 scale: float | None = None, slot: int = 0) -> str:
         """The model without a conversation or a balance. scale is the add-on's strength; 0 is plain Gemma."""
-        said = self._ask(messages, max_tokens, self._chat.STRENGTH if scale is None else scale)
+        said = self._ask(messages, max_tokens, self._chat.STRENGTH if scale is None else scale, slot)
         return said["message"]["content"].strip()
 
     def judge(self, prompt: str) -> dict[str, float]:
@@ -517,18 +549,20 @@ class GemmaTalker:
         first = said["logprobs"]["content"][0]["top_logprobs"]
         return {t["token"]: math.exp(t["logprob"]) for t in first}
 
-    def _ask(self, messages, max_tokens: int, strength: float, **more) -> dict:
+    def _ask(self, messages, max_tokens: int, strength: float, slot: int = 0, **more) -> dict:
         with self._lock:
-            return self._send(messages, max_tokens, strength, **more)
+            return self._send(messages, max_tokens, strength, slot, **more)
 
     def _model(self, history: list[dict[str, str]], system: str | None = None) -> str:
         """Called by the private code while talk() holds the lock."""
         messages = [{"role": "system", "content": system or self._chat.SYSTEM}, *history]
         return self._send(messages, 200, self._chat.STRENGTH)["message"]["content"].strip()
 
-    def _send(self, messages, max_tokens: int, strength: float, **more) -> dict:
+    def _send(self, messages, max_tokens: int, strength: float, slot: int = 0, **more) -> dict:
         body = {"messages": messages, "temperature": 0, "max_tokens": max_tokens, "lora": [{"id": 0, "scale": strength}],
                 "chat_template_kwargs": {"enable_thinking": False}, **more}
+        if self.slots > 1:  # the knowledge base has its own slot (oracle.py), so nothing else may push it out
+            body["id_slot"] = slot
         request = urllib.request.Request(f"http://127.0.0.1:{self._chat.PORT}/v1/chat/completions",
                                          json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=300) as r:
