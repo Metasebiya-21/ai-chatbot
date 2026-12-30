@@ -1,10 +1,13 @@
 """The transfer and bill graph: which question comes next, and what a new detail does to the old ones."""
 
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
 from bank_assistant import flows, replies
+from bank_assistant.adapters import gemma
+from bank_assistant.banks import Banks
 from bank_assistant.flows import REVIEW, Reading, Task
 from bank_assistant.models import Card, ReplyKind, Talked
 from test_assistant import Chat
@@ -334,12 +337,6 @@ def test_yes_and_no_to_the_number_that_was_read_back():
         assert chat.session.task.asked == asked and bool(reply.card) == (asked == REVIEW)
 
 
-def test_a_short_number_is_read_back_and_never_filled_in():
-    task = spoken_number()
-    reply = flows.reply(task, None, flows.NUMBER, "100022334455")
-    assert "1000 2233 4455" in reply.text and "12" in reply.text and "13" in reply.text and "number" not in task.details
-
-
 @pytest.mark.parametrize("closed", [False, True])
 def test_a_wrong_number_can_be_put_right_after_the_card(closed):
     chat = talk()
@@ -360,3 +357,79 @@ def test_what_are_you_in_a_longer_message():
     chat = talk()
     chat("ተወው")
     assert chat("አንተ ምንድነህ እና ደግሞ ምን እየሰራህ ነው").text == replies.who()
+
+
+class Brain:
+    """Stands in for the private code around the chat model: only what GemmaTalker needs to read a number."""
+
+    def __init__(self):
+        import re
+        money = SimpleNamespace(same=lambda w: w, WORD={}, amounts=lambda t: [(int(m[1]), m[0]) for m in re.finditer(r"(\d+) ብር", t)], numbers=lambda t: [])
+        phone = lambda n: bool(re.fullmatch(r"09\d{8}", n))
+        find = lambda t, asked=False: next(((m[0], t.replace(m[0], ""), False) for m in re.finditer(r"\d{5,}", t)), (None, t, False))
+        self._chat = SimpleNamespace(money=money, OWN=re.compile(r"1000\d{9}"), safe=SimpleNamespace(must_warn=lambda t: False),
+                                     account=SimpleNamespace(find=find, is_phone=phone), app_check=SimpleNamespace(spoken_numbers=lambda t: [], heard=lambda *a: True))
+
+    def read(self, monkeypatch, text, asked, **known):
+        monkeypatch.setattr(gemma, "_with_halves", lambda t: (t, 0))  # it reads the private code's own table
+        GemmaTalker = gemma.GemmaTalker
+        model = GemmaTalker.__new__(GemmaTalker)
+        model._chat, model._read_names = self._chat, lambda rest, task: {"service": "send"}
+        return model.read(text, Task("transfer", {"recipient": "አበበ", "amount": "150", **known}, asked))
+
+
+@pytest.mark.parametrize("text, number", [
+    ("አንድሺህ ሃያ ሁለት ሠላሳ ሦስት አርባ አራት ሃምሳ አምስት", "100022334455"), ("አንድ ሺህ ሃያ ሁለት ሠላሳ ሦስት አርባ አራት ሃምሳ አምስት ስድስት", "1000223344556"),
+    ("ሃያ ሁለት ሠላሳ ሦስት", "2233"), ("22334", "22334"), ("አስር ሺህ ዜሮ ሁለት", "1000002"), ("ቁጥሩ ሃምሳ አምስት ስልሳ ስድስት ሰባ ነው", "556670")])
+def test_what_follows_the_account_number_question_is_a_number_of_any_length(text, number, monkeypatch):
+    found = Brain().read(monkeypatch, text, "number", way="own").details
+    assert found["number"] == number and "amount" not in found and "recipient" not in found
+
+
+@pytest.mark.parametrize("text, asked", [("አምስት መቶ ሃምሳ", "number"), ("አንድ ሺህ ሁለት መቶ ሃምሳ", "number")])
+def test_a_number_that_can_be_read_in_two_ways_is_asked_again(text, asked, monkeypatch):
+    reading = Brain().read(monkeypatch, text, asked, way="own")
+    assert reading.unclear == flows.NUMBER and not reading.details
+
+
+def test_birr_means_money_also_after_the_number_question(monkeypatch):
+    reading = Brain().read(monkeypatch, "300 ብር ይሁን", "number", way="own")
+    assert reading.details == {"amount": "300"}
+
+
+@pytest.mark.parametrize("text, bank, unclear", [
+    ("በዚሁ ባንክ ለባንክ ኦፍ ጮራ", None, flows.WAY), ("ለጮራ ባንክ", "ጮራ ባንክ", None), ("ወደ ባንክ ኦፍ ጮራ", "ባንክ ኦፍ ጮራ", None), ("በዚሁ ባንክ ሳይሆን ወደ ጮራ ባንክ", "ጮራ ባንክ", None)])
+def test_a_bank_by_its_name_is_never_the_recipient(text, bank, unclear, monkeypatch):
+    reading = Brain().read(monkeypatch, text, "way")
+    assert reading.details.get("bank") == bank and reading.unclear == unclear and "recipient" not in reading.details
+
+
+BANKS = Banks([{"bank": "የኔ ባንክ", "own": True, "digits": [13]}, {"bank": "ጮራ ባንክ", "said": ["ባንክ ኦፍ ጮራ", "chora bank"], "digits": [14, 16]},
+               {"bank": "ንጋት ባንክ"}])
+
+
+def test_an_unusual_length_is_asked_about_and_never_refused():
+    chat = talk()
+    chat.assistant.banks = BANKS
+    chat.session.task = spoken_number(number="100022334455")  # typed, 12 digits
+    chat.session.task.asked = "check"
+    reply = flows.reply(chat.session.task, None, usual=BANKS.digits(None))
+    assert chat.session.task.asked == "check" and "12 አሃዝ" in reply.text and "13 አሃዝ" in reply.text
+    assert chat("አዎ").card
+
+
+@pytest.mark.parametrize("bank, number, asks", [("ጮራ ባንክ", "12345678901234", False), ("ጮራ ባንክ", "123456", True), ("ንጋት ባንክ", "123456", False), ("ሌላ", "12", False)])
+def test_only_a_known_length_is_compared(bank, number, asks):
+    task = Task("transfer", {**FULL, "way": "other", "bank": bank, "number": number})
+    reply = flows.reply(task, None, usual=BANKS.digits(bank))
+    assert (reply.card is None) == asks and ("14 ወይም 16" in reply.text) == asks
+
+
+def test_every_spelling_of_a_bank_becomes_one():
+    assert BANKS.usual("ወደ ባንክ ኦፍ ጮራ") == "ወደ ጮራ ባንክ" and BANKS.usual("ለChora Bank") == "ለጮራ ባንክ" and BANKS.digits("ጮራ ባንክ") == (14, 16)
+
+
+def test_another_number_that_is_unclear_drops_the_one_read_back():
+    task = spoken_number()
+    task.asked = "check"
+    assert flows.reply(task, None, flows.NUMBER).text == replies.NUMBER_UNCLEAR and "number" not in task.details

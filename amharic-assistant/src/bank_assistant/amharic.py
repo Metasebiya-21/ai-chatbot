@@ -139,7 +139,7 @@ def heard_dont(text: str) -> bool:
 
 _ONES = {fold(w): str(n) for n, w in enumerate("ዜሮ አንድ ሁለት ሶስት አራት አምስት ስድስት ሰባት ስምንት ዘጠኝ".split())}
 _TENS = {fold(w): n for w, n in zip("አስር አስራ ሃያ ሰላሳ አርባ ሃምሳ ስልሳ ስድሳ ሰባ ሰማንያ ሰማኒያ ዘጠና".split(), "112345667889")}
-_BIG = {fold(w) for w in "መቶ ሺ ሺህ ሽህ".split()}
+_BIG = {fold(w) for w in "መቶ ሺ ሺህ ሽህ ሚሊዮን".split()}
 # A PIN, password or code, named with any ending: ፒኔ, የፒኑ. Not ኮፒ ("copy"), which holds the same letters.
 _SECRET_NAME = re.compile(r"(?<!\w)[የበከለ]?ፒ[ንኔኑኗ]|ይለፍ|ማረጋገጫ|ፓስወርድ|[ሚም][ስሥ][ጥጢ]ር\w*\s+(?:ቁጥ[ርሬሩ]|ኮድ)|(?<!\w)(?:pin|otp|password)(?!\w)", re.I)
 
@@ -218,6 +218,37 @@ def _join(words: list[str]) -> set[str]:
     return set() if first in _BIG else {digit(first) + tail for tail in _join(rest)}
 
 
+def _head(words: list[str]) -> tuple[str, int] | None:
+    """A 1 and zeros said as one big number at the start: "ten thousand" -> 10000. How many words it took."""
+    one = words[0] in ("አንድ", "1")
+    for said, digits in ((["መቶ", "ሺህ"], "100000"), (["አስር", "ሺህ"], "10000"), (["አስር", "ሚሊዮን"], "10000000"), (["ሚሊዮን"], "1000000"), (["ሺህ"], "1000")):
+        for skip in (1, 0) if one else (0,):
+            part = ["ሺህ" if w in _BIG - {"መቶ", "ሚሊዮን"} else w for w in words[skip:skip + len(said)]]
+            if part == said and not (skip and said[0] == "አስር"):
+                return digits, skip + len(said)
+    return None
+
+
+def mostly_number(text: str) -> bool:
+    """Nothing but a number, or a number and a word or two: "ቁጥሩ ... ነው". Not "one minute, please"."""
+    text = spaced_numbers(text)
+    numbers = sum(len(words) for _, _, words in _said_numbers(text)) + len(re.findall(r"\d{4,}", text))
+    others = len(re.findall(r"\w+", text)) - numbers
+    return numbers > 0 and (others == 0 or numbers >= 3 or bool(re.search(r"\d{4,}", text)))
+
+
+def heard_digits(text: str) -> str:
+    """All the digits in a message as far as they are certain, to say back what was heard. "" when they can be read in two ways."""
+    out = ""
+    for _, _, words in _said_numbers(spaced_numbers(text)):
+        head = _head(words) or ("", 0)
+        read = _join(words[head[1]:])
+        if len(read) != 1:
+            return ""
+        out += head[0] + read.pop()
+    return out
+
+
 def said_number(text: str) -> tuple[set[str], str]:
     """An account number said in words that starts with "one thousand", in any grouping -> (what it can be, the text without it).
 
@@ -225,13 +256,14 @@ def said_number(text: str) -> tuple[set[str], str]:
     for start, end, words in _said_numbers(text):
         if len(words) < 4 or re.match(r"\s*ብር", text[end:]):
             continue
-        starts = [2] if words[0] in ("አንድ", "1") and words[1] in _BIG - {"መቶ"} else [1] if words[0] in _BIG - {"መቶ"} else []
+        head = _head(words)
         if words[0] in ("አንድ", "1") and words[1] in ("ሶስት", "3") and words[2] == "ዜሮ":
-            starts = [3]  # "one, three zeros"
-        found = {"1000" + rest for i in starts for rest in _join(words[i:])}
-        if starts == [3]:
+            head = ("1000", 3)  # "one, three zeros"
+        found = {head[0] + rest for rest in _join(words[head[1]:])} if head else set()
+        if head and head[1] == 3 and words[2] == "ዜሮ":
             found |= _join(words)  # or one, three, zero
-        if found and max(map(len, found)) >= 10:  # shorter is an amount: "one thousand two hundred fifty"
+        # Shorter is an amount: "one thousand two hundred fifty".
+        if found and max(map(len, found)) >= 10 and (head[0] == "1000" or _digit_by_digit(words[head[1]:])):
             return found, f"{text[:start]} {text[end:]}"
     return set(), text
 

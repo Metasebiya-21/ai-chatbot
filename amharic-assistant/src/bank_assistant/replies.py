@@ -82,9 +82,10 @@ WHICH_BANK = "በዚሁ ባንክ ሂሳብ ነው ወይስ ወደ ሌላ ባ�
 BOTH_BANKS = "ሁለቱንም ሰማሁ። "
 NOT_AN_ACCOUNT = "ይህ ስልክ ቁጥር ይመስላል። እባክዎ የተቀባዩን የሂሳብ ቁጥር ይንገሩኝ፣ ወይም በስልክ ቁጥር ልላክ?"
 NUMBER_UNCLEAR = "ቁጥሩን በደንብ አልሰማሁትም። እባክዎ ቁጥሮቹን አንድ በአንድ ይንገሩኝ።"
-# A number is read back digit by digit (spoken.py). A missing digit is never filled in.
-HEARD_NUMBER = "የሰማሁት {number} ነው። ይህ {heard} አሃዝ ነው፣ መሆን ያለበት ግን {size} አሃዝ ነው። እባክዎ ሙሉውን ቁጥር አንድ በአንድ ይንገሩኝ።"
+# A number is read back digit by digit (spoken.py): only the customer can tell that a digit is missing.
 CHECK_NUMBER = "የሰማሁት ቁጥር {number} ነው። ትክክል ነው?"
+CHECK_LENGTH = ("የሰማሁት ቁጥር {number} ነው፣ {heard} አሃዝ። {bank} የሂሳብ ቁጥር ግን አብዛኛውን ጊዜ {usual} አሃዝ ነው። "
+                "ትክክል ነው?")
 RIGHT_OR_WRONG = (Option("አዎ፣ ትክክል ነው", "አዎ ትክክል ነው"), Option("አይ፣ እንደገና ልንገርዎት", "አይ እንደገና"))
 ASK_PHONE = "እባክዎ የተቀባዩን ስልክ ቁጥር ይንገሩኝ።"
 WAYS = (Option("በዚሁ ባንክ", "በዚሁ ባንክ"), Option("ወደ ሌላ ባንክ", "ወደ ሌላ ባንክ"), Option("በስልክ ቁጥር", "በስልክ ቁጥር"))

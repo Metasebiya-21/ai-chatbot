@@ -1,5 +1,7 @@
 """PINs and long numbers said in words. All numbers are made up; wordings by Claude, not checked by a native speaker."""
 
+import re
+
 import pytest
 
 from bank_assistant import balances, facts, memory
@@ -64,3 +66,15 @@ def test_a_question_about_the_pin_is_not_refused(text):
 def test_the_log_keeps_amounts_and_hides_a_phone_number():
     assert mask("ለአበበ መቶ ሃምሳ ብር ላክ") == "ለአበበ መቶ ሃምሳ ብር ላክ"
     assert mask("ዜሮ ዘጠኝ አስራ አንድ ሃያ ሦስት አርባ አምስት ስልሳ ሰባት").strip("•") == ""
+
+
+@pytest.mark.parametrize("said, number", [
+    ("አስር ሺህ ሁለት ሃያ ሦስት ሠላሳ አራት አርባ አምስት ስድስት", "1000022334456"), ("መቶ ሺህ ሁለት ሃያ ሦስት ሠላሳ አራት አርባ አምስት", "1000002233445"),
+    ("አንድ ሚሊዮን ሃያ ሁለት ሠላሳ ሦስት አርባ አራት", "1000000223344"), ("አንድ ሺህ ዜሮ ዜሮ ዜሮ ሃያ ሁለት ሠላሳ ሦስት አርባ አራት", "1000000223344")])
+def test_more_zeros_after_one_thousand(said, number):
+    assert [n for n in said_number(said)[0] if re.fullmatch(r"1000\d{9}", n)] == [number]
+
+
+@pytest.mark.parametrize("text", ["አንድ ሚሊዮን ሁለት መቶ ሃምሳ አምስት", "አስር ሺህ አምስት መቶ ሃያ አንድ", "አንድ መቶ ሺህ"])
+def test_a_large_amount_is_no_account_number(text):
+    assert said_number(text)[0] == set()

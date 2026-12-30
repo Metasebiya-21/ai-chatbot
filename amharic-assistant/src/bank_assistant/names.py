@@ -33,8 +33,8 @@ class Names:
                  only_with: list[str] = ()) -> None:
         self._only_with = only_with
         self.bank, self.app, self.product, self._about = bank, app, product, about or {}
-        self._product = _pattern([product, *product_words], ()) if product else None
-        self._app, self._bank = _pattern([app, *app_words], ()), _pattern([bank, *bank_words], not_before)
+        self._product = pattern([product, *product_words], ()) if product else None
+        self._app, self._bank = pattern([app, *app_words], ()), pattern([bank, *bank_words], not_before)
 
     @classmethod
     def load(cls, file: Path) -> Names:
@@ -77,7 +77,7 @@ def _letter(ch: str) -> str:
     return f"[{''.join(same)}]" if len(same) > 1 else re.escape(ch)
 
 
-def _pattern(words: list[str], not_before: list[str] | tuple) -> re.Pattern:
+def pattern(words: list[str], not_before: list[str] | tuple) -> re.Pattern:
     longest = sorted({w.strip() for w in words if w.strip()}, key=len, reverse=True)
     any_of = "|".join(r"[\s.-]*".join("".join(map(_letter, part)) for part in w.split()) for w in longest)
     other = "".join(rf"(?!\s*{re.escape(w)}[ንምስ]?(?!\w))" for w in not_before)

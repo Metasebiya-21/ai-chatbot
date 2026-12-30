@@ -21,7 +21,6 @@ REVIEW = "review"
 OWN, OTHER, PHONE, WALLET = "own", "other", "phone", "wallet"
 WAY, BANK_ACCOUNT, NUMBER, A_PHONE = "way", "bank account", "number", "a phone number"
 
-ACCOUNT_SIZE, PHONE_SIZE = 13, 10  # digits in this bank's account numbers, and in a phone number
 
 
 @dataclass
@@ -43,7 +42,6 @@ class Reading:
     details: dict[str, str] = field(default_factory=dict)
     whole: bool = False
     unclear: str | None = None  # what was said but must be asked again: WAY, BANK_ACCOUNT, NUMBER or A_PHONE
-    heard: str = ""  # a number with too few or too many digits: it is read back, never filled in
 
 
 def next_step(task: Task) -> str:
@@ -62,8 +60,9 @@ def update(task: Task, new: dict[str, str]) -> None:
     old = task.details
     if any(k in new and k in old and new[k] != old[k] for k in ("recipient", "way")):
         old.pop("number", None)
-    if "number" in new:
+    if "number" in new or new.get("bank", old.get("bank")) != old.get("bank"):
         old.pop("spelled", None)
+        old.pop("sure", None)
     if "way" in new and new["way"] != old.get("way"):
         old.pop("bank", None)
         old.pop("wallet", None)
@@ -81,13 +80,18 @@ def ask_again(task: Task, unclear: str | None) -> None:
             task.details.pop(name, None)
 
 
-def reply(task: Task, balance: Decimal | None, unclear: str | None = None, heard: str = "") -> Reply:
+def reply(task: Task, balance: Decimal | None, unclear: str | None = None, usual: tuple[int, ...] = ()) -> Reply:
     """Ask for the next detail, or show the finished request."""
     amount = task.details.get("amount")
     before = ""
     if amount and balance is not None and Decimal(amount) > balance:
         del task.details["amount"]
         before = replies.NOT_ENOUGH + " "
+    if unclear == NUMBER and task.asked == "check":  # another number was said, so the one that was read back is wrong
+        for name in ("number", "spelled", "sure"):
+            task.details.pop(name, None)
+    if odd := odd_length(task, usual):
+        task.details["spelled"] = "yes"
     step = task.asked = next_step(task)
     task.paused = False
     if step != REVIEW:
@@ -97,20 +101,25 @@ def reply(task: Task, balance: Decimal | None, unclear: str | None = None, heard
         if step == "number" and unclear == A_PHONE:
             return Reply(ReplyKind.CHAT, replies.NOT_AN_ACCOUNT, options=(replies.WAYS[2], replies.CANCEL))
         if step == "check":
-            return Reply(ReplyKind.CHAT, before + replies.CHECK_NUMBER.format(number=grouped(task.details["number"])),
+            number, bank = task.details["number"], task.details.get("bank")
+            ask = replies.CHECK_LENGTH if odd else replies.CHECK_NUMBER
+            return Reply(ReplyKind.CHAT, before + ask.format(number=grouped(number), heard=len(number), bank=f"የ{bank}" if bank else "የዚህ ባንክ",
+                                                             usual=" ወይም ".join(map(str, usual))),
                          options=(*replies.RIGHT_OR_WRONG, replies.CANCEL))
         if unclear == NUMBER and step in ("number", "way"):
-            again = replies.NUMBER_UNCLEAR
-            if heard:
-                size = PHONE_SIZE if task.details.get("way") in (PHONE, WALLET) else ACCOUNT_SIZE
-                again = replies.HEARD_NUMBER.format(number=grouped(heard), heard=len(heard), size=size)
             if step == "number":
-                return Reply(ReplyKind.CHAT, before + again, options=(replies.CANCEL,))
-            before += again.partition("።")[0] + "። "  # the number is asked for right after this question
+                return Reply(ReplyKind.CHAT, before + replies.NUMBER_UNCLEAR, options=(replies.CANCEL,))
+            before += replies.NUMBER_UNCLEAR.partition("።")[0] + "። "  # the number is asked for right after this question
         ask = replies.ASK_PHONE if step == "number" and task.details["way"] in (PHONE, WALLET) else replies.ASK[step]
         return Reply(ReplyKind.CHAT, before + ask, options=(*ways, replies.CANCEL))
     text = replies.REVIEW_BILL if task.kind == "bill" else replies.REVIEW_TRANSFER
     return Reply(ReplyKind.PREPARED, f"{text} {replies.NOTHING_SENT}", card=_card(task), options=(replies.CANCEL,))
+
+
+def odd_length(task: Task, usual: tuple[int, ...]) -> bool:
+    """The number is longer or shorter than this bank's usually are, and the customer has not yet said that it is right."""
+    number = task.details.get("number")
+    return bool(number and usual and len(number) not in usual and task.details.get("sure") != number)
 
 
 def grouped(number: str) -> str:

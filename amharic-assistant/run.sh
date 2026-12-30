@@ -74,6 +74,7 @@ if [ -n "$newer" ] && [ "$newer" -nt "$P/advice.py" ]; then
   if [ -n "$found" ] && [ -f "$(dirname "$found")/advice-entries-draft.json" ] && [ -f "$(dirname "$found")/documents_grader.py" ]; then
     cp "$(dirname "$found")"/{advice-entries-draft.json,documents_grader.py,advice.py} "$P"/; touch "$P/advice.py"
     if [ -f "$(dirname "$found")/names.json" ]; then cp "$(dirname "$found")/names.json" "$P"/; fi
+    if [ -f "$(dirname "$found")/banks.json" ]; then cp "$(dirname "$found")/banks.json" "$P"/; fi
     echo "Money advice updated from $newer"
   else
     echo "$newer could not be used, so the money advice stays as it was. Download it again."
@@ -155,6 +156,7 @@ busy() { .venv/bin/python -c "import socket, sys; s = socket.socket(); sys.exit(
 if busy 8766; then stop "Gemma is already running, so the assistant is probably open in another window. Close that one first."; fi
 port=8000; while busy "$port"; do port=$((port + 1)); done
 export ASSISTANT_GEMMA_DIR="$P/app" ASSISTANT_ADVICE_FILE="$P/advice.py" ASSISTANT_DOCUMENTS="$P/documents.json"
+if [ -f "$P/banks.json" ]; then export ASSISTANT_BANKS="$P/banks.json"; fi  # other banks, and how long account numbers usually are
 if [ -f "$P/names.json" ]; then export ASSISTANT_NAMES="$P/names.json"; fi  # what the bank and its app are called
 both="${ASSISTANT_VOICE_DIR:+ and the voice}"; [ -z "${ASSISTANT_VOICE_READY:-}" ] || both=""
 echo "Starting Gemma$both. This can take a few minutes the first time."

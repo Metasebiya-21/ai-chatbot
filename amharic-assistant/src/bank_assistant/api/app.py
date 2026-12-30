@@ -31,6 +31,7 @@ from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.assistant import MAX_CHARS, Assistant
 from bank_assistant.build import build_assistant
 from bank_assistant.models import Session, Transcript
+from bank_assistant.banks import Banks
 from bank_assistant.names import Names
 from bank_assistant import clips, gemination, replies, spoken, turns
 from bank_assistant.ports import SpeechToText, TextToSpeech
@@ -347,7 +348,8 @@ def _default_app() -> FastAPI:
             switches = {"documents": grader_a, **switches}
     assistant = build_assistant(data, bank, audit, talker=talker, reader=talker, adviser=adviser, grader=grader,
                                 documents_file=Path(documents) if documents else None,
-                                names=Names.load(Path(names)) if (names := os.getenv("ASSISTANT_NAMES")) else None)
+                                names=Names.load(Path(names)) if (names := os.getenv("ASSISTANT_NAMES")) else None,
+                                banks=Banks.load(Path(banks)) if (banks := os.getenv("ASSISTANT_BANKS")) else None)
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
                       switches, checks, [m.warm_up for m in (talker, assistant.grader, adviser) if m])
 

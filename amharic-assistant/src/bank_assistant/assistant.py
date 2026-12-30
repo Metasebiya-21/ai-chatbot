@@ -15,6 +15,7 @@ from dataclasses import replace
 
 from bank_assistant import balances, flows, memory, replies, scams
 from bank_assistant.amharic import fold, heard_dont, hide, mask, names_secret, spells_number, tokens, usual_words
+from bank_assistant.banks import Banks
 from bank_assistant.names import Names
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, DocumentGrader, Retriever,
@@ -88,6 +89,7 @@ class Assistant:
         self._grader, self._reader = grader, reader
         self.grader = grader
         self.names: Names | None = None  # what the bank and its app are called
+        self.banks: Banks | None = None  # the other banks' names, and how long account numbers usually are
         self.who = replies.who()
         self.about_product: tuple[Document, ...] = ()  # the only documents that may answer a question about the bank's other product
         self.start = replies.START  # requests to tap; a document set can bring its own
@@ -97,6 +99,7 @@ class Assistant:
     def handle(self, session: Session, text: str) -> Reply:
         start, trace = time.perf_counter(), Trace()
         text = self.names.usual(text.strip()) if self.names else text.strip()
+        text = self.banks.usual(text) if self.banks else text
         text = usual_words(text) if self._reader else text
         if self._talker and self._talker.urgent(text):
             reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
@@ -515,7 +518,7 @@ class Assistant:
         if reading is None or reading.kind is None:
             return None
         session.task = flows.Task(reading.kind, said=[hide(text)])
-        return self._step(session, reading.details, trace, unclear=reading.unclear, heard=reading.heard)
+        return self._step(session, reading.details, trace, unclear=reading.unclear)
 
     def _corrects(self, session: Session, text: str, trace: Trace) -> Reply | None:
         name = next((name for name, words in CORRECTS if words.search(text)), None)
@@ -542,8 +545,9 @@ class Assistant:
             with trace.step("task", kind=task.kind, asked="confirmed, nothing sent"):
                 return Reply(ReplyKind.CHAT, replies.CONFIRMED)
         if task.asked == "check" and not task.paused and (YES.fullmatch(text.strip(" ።.!")) or NO.fullmatch(text.strip(" ።.!"))):
-            del task.details["spelled"]  # the number that was read back is right, or it is asked for again
+            task.details.pop("spelled", None)  # the number that was read back is right, or it is asked for again
             if YES.fullmatch(text.strip(" ።.!")):
+                task.details["sure"] = task.details["number"]
                 return self._step(session, {}, trace)
             del task.details["number"]
             return self._step(session, {}, trace, unclear=flows.NUMBER)
@@ -560,11 +564,11 @@ class Assistant:
                 reading.kind != task.kind or task.details.get("recipient", reading.details.get("recipient")) != reading.details.get("recipient")
                 or "bill" in reading.details and "bill" in task.details):
             session.task = flows.Task(reading.kind, said=[text])  # "send Sara 200" in the middle of another one
-            return self._step(session, reading.details, trace, unclear=reading.unclear, heard=reading.heard)
+            return self._step(session, reading.details, trace, unclear=reading.unclear)
         if task.paused and not reading.details and not reading.unclear:
             return None
         task.said = [*task.said, hide(text)][-4:]
-        return self._step(session, reading.details, trace, bool(reading.details or reading.unclear), reading.unclear, reading.heard)
+        return self._step(session, reading.details, trace, bool(reading.details or reading.unclear), reading.unclear)
 
     def _read(self, text: str, task: flows.Task | None, trace: Trace) -> flows.Reading | None:
         with trace.step("read") as d:
@@ -581,7 +585,7 @@ class Assistant:
         return reading
 
     def _step(self, session: Session, details: dict[str, str], trace: Trace, caught: bool = True,
-              unclear: str | None = None, heard: str = "") -> Reply:
+              unclear: str | None = None) -> Reply:
         task = session.task
         way = task.details.get("way")
         flows.ask_again(task, unclear)
@@ -591,8 +595,10 @@ class Assistant:
             balance = max((a.available for a in held if a.status == "active" and a.currency == "ETB"), default=None)
         except BankUnavailable:
             balance = None
+        there = task.details.get("way")
+        usual = self.banks.digits(task.details.get("bank") if there == flows.OTHER else None) if self.banks and there in (flows.OWN, flows.OTHER) else ()
         with trace.step("task", kind=task.kind) as d:
-            reply = flows.reply(task, balance, unclear, heard)
+            reply = flows.reply(task, balance, unclear, usual)
             d["known"], d["asked"] = sorted(task.details), task.asked
             if unclear:
                 d["unclear"] = unclear
