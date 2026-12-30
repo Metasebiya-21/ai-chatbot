@@ -245,3 +245,10 @@ def test_how_to_send_is_asked_when_nobody_said_it():
 def test_this_bank_and_another_bank_in_one_message_is_asked():
     chat = talk("send | to: አበበ | amount: 150 ብር | bank: ጮራ ባንክ")
     assert chat("ለአበበ 150 ብር በዚሁ ባንክ ወደ ጮራ ባንክ ላክ").text.startswith(replies.BOTH_BANKS)
+
+
+def test_an_account_number_never_becomes_a_phone_number():
+    chat = talk("send | to: አበበ | amount: 150 ብር", "send | way: phone")
+    chat("ለአበበ 150 ብር ላክ")
+    chat.session.task.details["number"] = "100020009988123"
+    assert chat("አዎ አትክልት ነው").text == replies.ASK["way"]

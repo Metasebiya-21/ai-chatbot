@@ -335,6 +335,9 @@ class Understanding:
             # The way decides where the money goes: only from words that say it, or as the answer to our question.
             if (way := WAYS.get(said.get("way", ""))) and (asked == "way" or any(w == way and words.search(text) for w, words in WAYS_SAID)):
                 found["way"] = way
+                held = (task.details if task else {}).get("number")
+                if way == flows.PHONE and held and not number and not self.talker.is_phone(held):
+                    del found["way"]  # an account number never turns into a phone number
             if "bank" in found and self._base.names and re.search(r"ዚሁ|ይህ", self._base.names.usual(found["bank"])):  # the customer's own bank by its name
                 del found["bank"]
                 found["way"] = flows.OWN
