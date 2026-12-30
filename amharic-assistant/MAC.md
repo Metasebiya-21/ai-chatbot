@@ -12,7 +12,7 @@ It runs on the processor only, with no graphics card, and nothing you type or sa
 | Internet | about 6.5 GB to download, the first time only |
 
 The microphone and the Chatterbox voice are always on. The first time, the chat opens before they have finished
-installing: the screen shows how far each one is, and they turn on by themselves, the microphone first. If the connection drops, it tries again and carries on. Tap **አዳምጥ** under a reply to hear it, or tick **መልሶችን በድምፅ አንብብ** to hear every reply.
+installing: the screen shows how far each one is, and they turn on by themselves, the microphone first. If the connection drops, it tries again and carries on. Every reply is read aloud. Untick **መልሶችን በድምፅ አንብብ** to stop that; the browser remembers your choice, and **አዳምጥ** under a reply still reads that one.
 
 To speak, tap the microphone button and talk. It stops by itself 1.5 seconds after you stop talking, shows what it heard
 and answers. The browser asks once if it may use the microphone: allow it. The speech recognition is Addis Scribe,

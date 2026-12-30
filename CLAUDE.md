@@ -52,7 +52,7 @@ One turn in the browser:
    that text to `/api/ask` like typed text. Audio is never stored.
 3. `Assistant.handle` returns a `Reply`; `wire.py` turns it into JSON with the text, accounts, source, options to tap
    and the trace that the screen shows under "How it decided".
-4. **Read aloud:** `GET /api/speak` takes the reply's id, never text, so nobody can make the voice say something else.
+4. **Read aloud:** on by default; the browser keeps the choice. A tap on the button while the speech is made does nothing, only `ሰርዝ` cancels. `GET /api/speak` takes the reply's id, never text, so nobody can make the voice say something else.
    Audio without a balance is cached for all customers; audio with a balance never is.
 
 Sessions live in memory, end after 15 minutes without a message, and keep the last 20 replies for reading aloud.

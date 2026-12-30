@@ -58,7 +58,9 @@ aside h3{font-size:14px;margin:16px 0 6px}
 #try div{display:grid;gap:6px}#try button{background:var(--bg);font-size:15px}
 #load{align-self:center;margin:auto;text-align:center;width:min(320px,90%)}
 progress{width:100%;height:12px;accent-color:#e3b200}
-.say{min-height:44px;border:2px solid var(--line);background:none;border-radius:22px;padding:4px 16px;margin-top:8px}
+.hear{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}.hear p{margin:0;font-size:13px;color:var(--soft);flex-basis:100%}
+.hear button{min-height:44px;border:2px solid var(--line);background:none;border-radius:22px;padding:4px 16px;font-variant-numeric:tabular-nums}
+.say[aria-disabled=true]{cursor:progress}
 .say:hover{border-color:var(--ink)}.say[aria-pressed=true]{background:var(--sun);color:var(--sunink);border-color:var(--sunink)}
 #level{height:6px;margin:0 16px;border-radius:3px;background:var(--field);overflow:hidden}#level i{display:block;height:100%;width:0;background:#e3b200}
 #auto{display:flex;align-items:center;gap:8px;padding:8px 16px 0;font-size:14px;min-height:44px}#auto input{width:20px;height:20px;accent-color:#12372a}
@@ -83,7 +85,7 @@ progress{width:100%;height:12px;accent-color:#e3b200}
   <section id="chat" aria-label="Chat">
     <div id="log" role="log" aria-live="polite"><div id="load" lang="en"><p id="loadtext">Starting the assistant…</p><progress id="bar" max="1"></progress></div></div>
     <p id="latenote" lang="en" role="status" hidden></p>
-    <label id="auto" hidden><input id="autoread" type="checkbox">መልሶችን በድምፅ አንብብ</label>
+    <label id="auto" hidden><input id="autoread" type="checkbox" checked>መልሶችን በድምፅ አንብብ</label>
     <fieldset id="testers" lang="en" hidden><legend>Testers</legend></fieldset>
     <div id="level" hidden><i></i></div>
     <form id="form">
@@ -173,8 +175,8 @@ function draw(r) {
   if (r.options.length) box.append(optionRow(r.options));
   if (voiceOn && r.reply_id) {
     const b = el('button', 'say', 'አዳምጥ'); b.type = 'button'; b.setAttribute('aria-pressed', false);
-    b.onclick = () => player.toggle(r, b); box.append(b);
-    if ($('autoread').checked) b.click();
+    b.onclick = () => player.toggle(r, b); const row = el('div', 'hear'); row.append(b); box.append(row);
+    if ($('autoread').checked) player.toggle(r, b);
   }
   const why = el('details', 'why'), dl = el('dl'); why.lang = 'en';
   why.append(el('summary', '', 'How it decided'), dl);
@@ -183,25 +185,57 @@ function draw(r) {
   box.append(why); add(box);
 }
 
-// ---------- reading aloud: one reply at a time, only when asked or when the box is ticked ----------
+// ---------- reading aloud: one reply at a time, every reply unless the box is unticked ----------
 let voiceOn = false, starters = null;
+const READY = 'ድምፁ ተዘጋጅቷል። ለመስማት «አዳምጥ» የሚለውን ይጫኑ።';
 const SILENCE = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
 const player = {
-  audio: new Audio(), button: null, turn: 0,
-  stop() { this.turn++; this.asked?.abort(); this.audio.pause(); if (this.button) { this.button.textContent = 'አዳምጥ'; this.button.setAttribute('aria-pressed', false); } this.button = null; },
-  // Safari plays sound only from a tap, and making the speech can take a minute. Silence played now keeps the player allowed.
-  unlock() { if (!this.audio.src) { this.audio.src = SILENCE; this.audio.play().catch(() => {}); } },
+  audio: new Audio(), button: null, turn: 0, preparing: false, allowed: false,
+  stop() {
+    this.turn++; this.asked?.abort(); this.audio.onended = null; this.audio.pause(); this.waited();
+    if (this.button) { this.button.textContent = 'አዳምጥ'; this.button.setAttribute('aria-pressed', false); } this.button = null;
+  },
+  // Browsers play sound only after a tap or a key, and making the speech can take a minute. Silence played now keeps the player allowed.
+  unlock() {
+    if (this.allowed || this.button) return;
+    this.audio.src = SILENCE; this.audio.play().then(() => { this.allowed = true; }, () => {});
+  },
+  // While the speech is made, the button counts the seconds and a tap on it does nothing: only the button beside it cancels.
+  wait(button) {
+    const row = button.parentElement, began = Date.now(), word = 'በመዘጋጀት ላይ…', count = el('span'); count.setAttribute('aria-hidden', true);
+    this.preparing = true; button.setAttribute('aria-disabled', true); button.replaceChildren(word, count);
+    this.clock = setInterval(() => {
+      const seconds = Math.round((Date.now() - began) / 1000); count.textContent = ` ${seconds} ሰከንድ`;
+      if (seconds >= 2 && row.children.length === 1) {
+        const cancel = el('button', '', 'ሰርዝ'); cancel.type = 'button'; cancel.onclick = () => this.stop();
+        const log = $('log'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+        row.append(cancel, el('p', '', 'ድምፁ ሲዘጋጅ በራሱ ይጀምራል። አንድ ደቂቃ ወይም ከዚያ በላይ ሊወስድ ይችላል።'));
+        if (atEnd) log.scrollTop = log.scrollHeight;
+      }
+    }, 1000);
+  },
+  waited() {
+    clearInterval(this.clock); this.preparing = false;
+    if (this.button) { this.button.removeAttribute('aria-disabled'); while (this.button.nextSibling) this.button.nextSibling.remove(); }
+  },
   async toggle(reply, button) {
-    if (this.button === button) return this.stop();
+    if (this.button === button) { if (!this.preparing) this.stop(); return; }
     this.stop(); this.unlock(); const turn = this.turn; this.button = button;
-    button.setAttribute('aria-pressed', true); button.textContent = 'በመዘጋጀት ላይ…';
+    button.setAttribute('aria-pressed', true); this.wait(button);
     try {
       reply.audio ??= URL.createObjectURL(await engine.speech(session, reply, (this.asked = new AbortController()).signal));  // asked for once, then kept
       if (turn !== this.turn) return;  // stopped, or another reply was chosen, while it was being made
-      this.audio.src = reply.audio; button.textContent = 'አቁም'; this.audio.onended = () => this.stop(); await this.audio.play();
-    } catch (e) { if (turn === this.turn) { this.stop(); $('note').textContent = e.name === 'NotAllowedError' ? 'The speech is ready. Tap the button again to hear it.' : 'This reply could not be read aloud.'; } }
+      this.waited(); this.audio.src = reply.audio; button.textContent = 'አቁም'; this.audio.onended = () => this.stop(); await this.audio.play(); this.allowed = true;
+      if ($('note').textContent === READY) $('note').textContent = '';
+    } catch (e) { if (turn === this.turn) { this.stop(); $('note').textContent = e.name === 'NotAllowedError' ? READY : 'ይህን መልስ በድምፅ ማንበብ አልተቻለም።'; } }
   },
 };
+for (const act of ['click', 'touchend', 'keydown']) addEventListener(act, () => { if (voiceOn && $('autoread').checked) player.unlock(); }, true);
+const READ = 'read-aloud', kept = {  // a private window may refuse to keep anything
+  get: () => { try { return localStorage.getItem(READ); } catch { return null; } },
+  set: on => { try { localStorage.setItem(READ, on ? 'on' : 'off'); } catch {} },
+};
+$('autoread').checked = kept.get() !== 'off';
 
 let session = null, busy = false;
 const setBusy = on => { busy = on; $('send').disabled = $('text').disabled = on || !session; };
@@ -228,7 +262,7 @@ async function login() {
 }
 $('form').onsubmit = e => { e.preventDefault(); send($('text').value); };
 $('customer').onchange = login;
-$('autoread').onchange = e => { if (e.target.checked) player.unlock(); else player.stop(); };
+$('autoread').onchange = e => { kept.set(e.target.checked); if (e.target.checked) player.unlock(); else player.stop(); };
 const showTry = groups => { $('try').replaceChildren(); for (const [title, items] of groups) {
   const box = el('div'); for (const t of items) { const b = el('button', '', t); b.type = 'button'; b.lang = 'am'; b.onclick = () => send(t); box.append(b); }
   $('try').append(el('h3', '', title), box);
