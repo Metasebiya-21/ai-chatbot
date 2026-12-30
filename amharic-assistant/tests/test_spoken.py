@@ -54,3 +54,7 @@ def test_no_digit_or_mask_is_left_in_any_document_or_reply():
 
 def test_phone_number_is_read_digit_by_digit():
     assert "ስምንት ዜሮ ዜሮ ዜሮ" in spoken.text("በ8000 ይደውሉ።") and "ስምንት ሺህ ብር" in spoken.text("8,000 ብር")
+
+
+def test_a_number_in_groups_is_said_digit_by_digit():
+    assert spoken.text("ቁጥር 1000 2233 4455 6 ነው።") == "ቁጥር አንድ ዜሮ ዜሮ ዜሮ፣ ሁለት ሁለት ሦስት ሦስት፣ አራት አራት አምስት አምስት፣ ስድስት ነው።"

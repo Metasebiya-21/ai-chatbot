@@ -28,6 +28,7 @@ def build_assistant(data: Path, bank: BankAccounts, audit: AuditLog, retriever: 
     assistant.lost_card = next((d for d in documents if d.doc_id == lost_card), None)
     if names:
         assistant.names, assistant.who = names, replies.who(names.bank, names.app)
+        assistant.about_product = tuple(d for d in documents if d.access == "public" and names.about_product(f"{d.title} {d.text}"))
     if "start" in more:  # requests to tap that this document set can answer
         assistant.start = (replies.SHOW_BALANCE, *(Option(t, t) for t in more["start"]))
     return assistant

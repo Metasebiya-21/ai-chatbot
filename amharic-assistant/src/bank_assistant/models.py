@@ -124,6 +124,7 @@ class Session:
     offered: tuple[Document, ...] = ()  # documents shown as choices, waiting for a tap
     turns: int = 0  # answered messages so far; the chat model remembers what they said
     task: Any = None  # the open transfer or bill (flows.Task)
+    finished: Any = None  # the task that was just confirmed, so that "the number was wrong" can still open it
     open_request: bool = False  # the same for a service the graph does not have: the chat model has asked, or shown it
     card_shown: bool = False  # the chat model has shown its request as a card, so a yes confirms it
     closed: bool = False  # a request was just cancelled or finished, so a bare "yes" or "send" has nothing to act on

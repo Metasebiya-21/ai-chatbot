@@ -72,7 +72,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_NLI_DIR` | Folder with `model.onnx` and `tokenizer.json` of an NLI model. It then does grader B's check instead of the chat model, sentence by sentence (`ASSISTANT_NLI_BY_SENTENCE`, `on` by default). Needs the `check` extra and 1.1 GB of memory. `run.sh` uses `private/nli` if it is there |
 | `ASSISTANT_CHECK_ANSWER` | `on` or `off` (default). "Answer or say not found": before a document is quoted, plain Gemma gets only its text and either answers or says that the answer is not there. Then the customer is told so, or, if the message is a worry about money and no question about the bank, gets the approved advice. Gemma's wording is never shown. Testers can switch it on the screen (`check_answer`) |
 | `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
-| `ASSISTANT_NAMES` | JSON file with what the bank and its app are called and how people say it (`names.py`). They become "this bank" and "the app" in a message, and the assistant says them when asked who it is. `run.sh` uses `private/names.json`. Real names stay out of this repository |
+| `ASSISTANT_NAMES` | JSON file with what the bank and its app are called and how people say it (`names.py`). They become "this bank" and "the app" in a message, and the assistant says them when asked who it is. It can also name another product of the bank, such as a wallet: questions about that are only answered from documents that name it. `run.sh` uses `private/names.json`. Real names stay out of this repository |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
 
 ### How it decides
@@ -96,7 +96,7 @@ text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed
 5. **Question path** (`search.py`): BM25 over stems and three-letter groups, on `public` documents only. The top
    document is quoted if it scores well and clearly beats the second. Otherwise the closest titles are offered to tap,
    or the assistant says it found no answer. An unsure route also comes here, because reading a document is harmless.
-6. **Handoff:** after two requests in a row that it could not answer, it offers bank staff.
+6. **Handoff:** after two requests in a row that it could not answer, it says that this demo has no staff to connect to.
 7. **Audit:** one JSON line per message, with every step and its time.
 
 With a chat model (`adapters/gemma.py`), three things happen before the router:
@@ -115,7 +115,7 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
 2. **Open task** (`flows.py`, `_continue_task`): transfers and bills are a small state graph. The task holds the details
    so far and the question just asked. The model only reads details out of the words (`read`); the code picks the next
    step and writes every question. Where the money goes never changes on a guess: two banks in one message, a phone number
-   where an account number was asked, or an unclear number are asked about again (`Reading.unclear`). Another question half way is answered and the task waits. Nothing can be sent.
+   where an account number was asked, or an unclear number are asked about again (`Reading.unclear`). An account number said in words can come in any grouping (`said_number` in `amharic.py`): it counts only if exactly one reading has the right length. Otherwise the assistant says which digits it heard and asks again; it never fills in a missing one. A number that was put together from words is read back (`check`) before the card. A misheard word never replaces the recipient. Another question half way is answered and the task waits. Nothing can be sent.
    After a cancel, a bare "yes" or "send" gets a fixed reply (`_nothing_open`), and a new transfer order wins over an open airtime
    request (`NEW_ORDER`). The model never sees these, because it brought the old request back.
 3. **About** (`about_service`): a question about the bank gets a document, titles to tap or "no answer", never the

@@ -57,6 +57,10 @@ def _code(m: re.Match) -> str:
     return f"ፕላስ {digits(m[2])}" if m[2] else digits(m[3] or m[4])
 
 
+# "1000 2233 4455 6": an account or phone number in groups. The commas make short pauses.
+_GROUPS = re.compile(r"(?<![\d,.])\d{4}(?: \d{4})* \d{1,4}(?![\d,.])")
+
+
 def _number(m: re.Match) -> str:
     whole, _, part = m[0].replace(",", "").partition(".")
     return words(int(whole)) + (f" ነጥብ {digits(part)}" if part else "")
@@ -64,6 +68,7 @@ def _number(m: re.Match) -> str:
 
 def text(written: str) -> str:
     """Replace every number in a written sentence with words."""
+    written = _GROUPS.sub(lambda m: "፣ ".join(map(digits, m[0].split())), written)
     out = _PHONE.sub(lambda m: digits(m[0]), _CODE.sub(_code, written))
     out = re.sub(r"(\d{1,2}):(\d{2})", lambda m: words(int(m[1])) + ("" if m[2] == "00" else f" ሰዓት ከ{words(int(m[2]))} ደቂቃ"), out)
     out = re.sub(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", _number, out)

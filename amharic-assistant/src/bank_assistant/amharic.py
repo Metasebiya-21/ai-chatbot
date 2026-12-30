@@ -169,37 +169,86 @@ def _digit_by_digit(words: list[str]) -> bool:
     return len(words) >= 5 and ("ዜሮ" in words or any(a in _ONES and (b in _ONES or b in _TENS) or a in _TENS and b in _TENS for a, b in pairs))
 
 
-def said_number(text: str) -> tuple[str, str]:
-    """An account number said as "one thousand, twenty-two, thirty-three ..." -> ("10002233...", the text without it).
+# "አንድሺህ", "ሃምሳሁለት": number words written without the space between them.
+_JOINED = re.compile(rf"(?:{'|'.join(sorted(map(re.escape, {*_ONES, *_TENS, *_BIG}), key=len, reverse=True))})")
 
-    Only this shape, which starts like the bank's own account numbers. With "hundred" in it nobody can be sure, so it gives ""."""
+
+def spaced_numbers(text: str) -> str:
+    """Puts the space back into number words that were joined: "አንድሺህ ሃያሁለት" -> "አንድ ሺህ ሃያ ሁለት"."""
+    def split(m: re.Match) -> str:
+        word = fold(m[0])
+        if word in _ONES or word in _TENS or word in _BIG or len(word) != len(m[0]):
+            return m[0]
+        for end in (len(word), len(word) - 1):  # "... ሁለትን": the ending stays on the last one
+            if end < len(word) and word[-1] not in "ንምና":
+                break
+            parts, at = [], 0
+            while at < end and (part := _JOINED.match(word, at, end)):
+                parts.append(m[0][at:part.end()])
+                at = part.end()
+            if at == end and len(parts) > 1:
+                return " ".join(parts) + m[0][end:]
+        return m[0]
+    # The microphone also writes "አምድ ሺ" for one thousand. Only before "thousand": the word itself means a column.
+    text = re.sub(r"(?<!\w)[አኣዓዐ]ምድ\s*(?:ሺህ|ሺሕ|ሽህ|ሺ)(\w?)", lambda m: "አንድ ሺህ" + (m[1] and " " + m[1]), text)
+    return re.sub(r"[^\W\d]+", split, text)
+
+
+def _join(words: list[str]) -> set[str]:
+    """Every way to write number words as digits, side by side: "twenty-two thirty-three" is 2233. A ten and the digit after it are
+    one pair, as everybody says it. Only "hundred" leaves a choice: "two hundred five" is 205 or 200 and 5."""
+    if not words:
+        return {""}
+    first, rest = words[0], words[1:]
+    one = lambda w: w in _ONES and w != "ዜሮ" or w in "123456789"
+    digit = lambda w: _ONES.get(w, w)
+    if first == "መቶ" or one(first) and rest[:1] == ["መቶ"]:
+        head, rest = ("1", rest) if first == "መቶ" else (digit(first), rest[1:])
+        out = {head + "00" + tail for tail in _join(rest)}
+        if rest and rest[0] in _TENS:
+            out |= {head + tail for tail in _join(rest)}
+        elif rest and one(rest[0]):
+            out |= {head + "0" + digit(rest[0]) + tail for tail in _join(rest[1:])}
+        return out
+    if first in _TENS:
+        out = {_TENS[first] + digit(rest[0]) + tail for tail in _join(rest[1:])} if rest and one(rest[0]) else set()
+        if not out or rest[1:2] == ["መቶ"]:  # "twenty two hundred": 20 200 or 22 100
+            out |= {_TENS[first] + "0" + tail for tail in _join(rest)}
+        return out
+    return set() if first in _BIG else {digit(first) + tail for tail in _join(rest)}
+
+
+def said_number(text: str) -> tuple[set[str], str]:
+    """An account number said in words that starts with "one thousand", in any grouping -> (what it can be, the text without it).
+
+    "አንድ ሺህ አስራ አንድ ሃያ ሁለት ..." -> {"10001122..."}. More than one reading means that nobody can be sure."""
     for start, end, words in _said_numbers(text):
-        if len(words) < 5 or words[0] != "አንድ" or words[1] not in _BIG or words[1] == "መቶ" or _BIG & set(words[2:]):
+        if len(words) < 4 or re.match(r"\s*ብር", text[end:]):
             continue
-        digits, i = "1000", 2
-        while i < len(words):
-            if words[i] in _TENS:
-                one = words[i + 1] if i + 1 < len(words) and words[i + 1] in _ONES and words[i + 1] != "ዜሮ" else None
-                digits += _TENS[words[i]] + (_ONES[one] if one else "0")
-                i += 2 if one else 1
-            else:
-                digits += _ONES.get(words[i], words[i])
-                i += 1
-        return digits, f"{text[:start]} {text[end:]}"
-    return "", text
+        starts = [2] if words[0] in ("አንድ", "1") and words[1] in _BIG - {"መቶ"} else [1] if words[0] in _BIG - {"መቶ"} else []
+        if words[0] in ("አንድ", "1") and words[1] in ("ሶስት", "3") and words[2] == "ዜሮ":
+            starts = [3]  # "one, three zeros"
+        found = {"1000" + rest for i in starts for rest in _join(words[i:])}
+        if starts == [3]:
+            found |= _join(words)  # or one, three, zero
+        if found and max(map(len, found)) >= 10:  # shorter is an amount: "one thousand two hundred fifty"
+            return found, f"{text[:start]} {text[end:]}"
+    return set(), text
 
 
 def writes_secret(text: str) -> bool:
     """A PIN or code said in words, "my PIN is four eight two one". An amount next to the word for it is something else."""
+    text = spaced_numbers(text)
     return names_secret(text) and any(len(words) >= 3 and not re.match(r"\s*ብር", text[end:]) for _, end, words in _said_numbers(text))
 
 
 def spells_number(text: str) -> bool:
-    return any(_digit_by_digit(words) for _, _, words in _said_numbers(text))
+    return any(_digit_by_digit(words) for _, _, words in _said_numbers(spaced_numbers(text)))
 
 
 def hide(text: str) -> str:
     """The message without a PIN, a code, or a phone or account number said in words. Amounts stay."""
+    text = spaced_numbers(text)
     secret = names_secret(text)
     for start, end, words in reversed(_said_numbers(text)):
         if secret and len(words) >= 2 or _digit_by_digit(words):

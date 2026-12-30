@@ -309,3 +309,54 @@ def test_an_unread_number_is_asked_again():
 def test_what_it_can_do_is_a_fixed_reply():
     talker = Reads()
     assert Chat(talker=talker, reader=talker)("አንተ ማን ነህ?").text == replies.who()
+
+
+def spoken_number(**new):
+    task = Task("transfer", {"recipient": "አበበ", "amount": "150", "way": "own"})
+    flows.update(task, new)
+    return task
+
+
+def test_a_number_said_in_words_is_read_back_before_the_card():
+    task = spoken_number(number="1000223344556", spelled="yes")
+    reply = flows.reply(task, None)
+    assert task.asked == "check" and "1000 2233 4455 6" in reply.text and reply.card is None
+    flows.update(task, {"number": "1000223344557"})  # typed this time
+    assert flows.reply(task, None).card
+
+
+def test_yes_and_no_to_the_number_that_was_read_back():
+    chat = talk()
+    for answer, asked in (("አዎ ትክክል ነው", REVIEW), ("አይ እንደገና", "number")):
+        chat.session.task = spoken_number(number="1000223344556", spelled="yes")
+        flows.reply(chat.session.task, None)
+        reply = chat(answer)
+        assert chat.session.task.asked == asked and bool(reply.card) == (asked == REVIEW)
+
+
+def test_a_short_number_is_read_back_and_never_filled_in():
+    task = spoken_number()
+    reply = flows.reply(task, None, flows.NUMBER, "100022334455")
+    assert "1000 2233 4455" in reply.text and "12" in reply.text and "13" in reply.text and "number" not in task.details
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_wrong_number_can_be_put_right_after_the_card(closed):
+    chat = talk()
+    chat.session.task = spoken_number(number="1000223344556")
+    flows.reply(chat.session.task, None)
+    if closed:
+        chat("አዎ")
+    reply = chat("የሂሳብ ቁጥሩን ማስተካከል እፈልጋለሁ")
+    assert reply.text == replies.ASK["number"] and chat.session.task.details["recipient"] == "አበበ"
+
+
+def test_the_model_never_says_that_it_is_a_person():
+    chat = Chat(talker=StandIn(Talked("እኔ የባንኩ ረዳት ሰው ነኝ።")))
+    assert "ሰው ነኝ" not in chat("ሰላም ነው").text
+
+
+def test_what_are_you_in_a_longer_message():
+    chat = talk()
+    chat("ተወው")
+    assert chat("አንተ ምንድነህ እና ደግሞ ምን እየሰራህ ነው").text == replies.who()

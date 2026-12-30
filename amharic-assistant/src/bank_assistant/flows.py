@@ -1,6 +1,6 @@
 """Transfers and bills as a small state graph, so the assistant always knows what it has just asked.
 
-    transfer: recipient -> amount -> way -> (bank or wallet) -> number -> review
+    transfer: recipient -> amount -> way -> (bank or wallet) -> number -> (check, if it was said in words) -> review
     bill:     bill -> amount -> review
 
 The chat model only reads the customer's words into details. This code owns the open task, decides the next
@@ -20,6 +20,8 @@ from bank_assistant.models import Card, Reply, ReplyKind
 REVIEW = "review"
 OWN, OTHER, PHONE, WALLET = "own", "other", "phone", "wallet"
 WAY, BANK_ACCOUNT, NUMBER, A_PHONE = "way", "bank account", "number", "a phone number"
+
+ACCOUNT_SIZE, PHONE_SIZE = 13, 10  # digits in this bank's account numbers, and in a phone number
 
 
 @dataclass
@@ -41,6 +43,7 @@ class Reading:
     details: dict[str, str] = field(default_factory=dict)
     whole: bool = False
     unclear: str | None = None  # what was said but must be asked again: WAY, BANK_ACCOUNT, NUMBER or A_PHONE
+    heard: str = ""  # a number with too few or too many digits: it is read back, never filled in
 
 
 def next_step(task: Task) -> str:
@@ -49,6 +52,8 @@ def next_step(task: Task) -> str:
     else:
         way = task.details.get("way")
         steps = ["recipient", "amount", "way", *({OTHER: ["bank"], WALLET: ["wallet"]}.get(way, [])), "number"]
+        if "spelled" in task.details:  # a number said in words is read back before the card
+            steps.append("check")
     return next((s for s in steps if s not in task.details), REVIEW)
 
 
@@ -57,6 +62,8 @@ def update(task: Task, new: dict[str, str]) -> None:
     old = task.details
     if any(k in new and k in old and new[k] != old[k] for k in ("recipient", "way")):
         old.pop("number", None)
+    if "number" in new:
+        old.pop("spelled", None)
     if "way" in new and new["way"] != old.get("way"):
         old.pop("bank", None)
         old.pop("wallet", None)
@@ -74,7 +81,7 @@ def ask_again(task: Task, unclear: str | None) -> None:
             task.details.pop(name, None)
 
 
-def reply(task: Task, balance: Decimal | None, unclear: str | None = None) -> Reply:
+def reply(task: Task, balance: Decimal | None, unclear: str | None = None, heard: str = "") -> Reply:
     """Ask for the next detail, or show the finished request."""
     amount = task.details.get("amount")
     before = ""
@@ -89,14 +96,25 @@ def reply(task: Task, balance: Decimal | None, unclear: str | None = None) -> Re
             return Reply(ReplyKind.CHAT, (replies.BOTH_BANKS if unclear == WAY else "") + replies.WHICH_BANK, options=(*ways[:2], replies.CANCEL))
         if step == "number" and unclear == A_PHONE:
             return Reply(ReplyKind.CHAT, replies.NOT_AN_ACCOUNT, options=(replies.WAYS[2], replies.CANCEL))
-        if step == "number" and unclear == NUMBER:
-            return Reply(ReplyKind.CHAT, before + replies.NUMBER_UNCLEAR, options=(replies.CANCEL,))
-        if step == "way" and unclear == NUMBER:
-            before += replies.NUMBER_UNCLEAR + " "
+        if step == "check":
+            return Reply(ReplyKind.CHAT, before + replies.CHECK_NUMBER.format(number=grouped(task.details["number"])),
+                         options=(*replies.RIGHT_OR_WRONG, replies.CANCEL))
+        if unclear == NUMBER and step in ("number", "way"):
+            again = replies.NUMBER_UNCLEAR
+            if heard:
+                size = PHONE_SIZE if task.details.get("way") in (PHONE, WALLET) else ACCOUNT_SIZE
+                again = replies.HEARD_NUMBER.format(number=grouped(heard), heard=len(heard), size=size)
+            if step == "number":
+                return Reply(ReplyKind.CHAT, before + again, options=(replies.CANCEL,))
+            before += again.partition("።")[0] + "። "  # the number is asked for right after this question
         ask = replies.ASK_PHONE if step == "number" and task.details["way"] in (PHONE, WALLET) else replies.ASK[step]
         return Reply(ReplyKind.CHAT, before + ask, options=(*ways, replies.CANCEL))
     text = replies.REVIEW_BILL if task.kind == "bill" else replies.REVIEW_TRANSFER
     return Reply(ReplyKind.PREPARED, f"{text} {replies.NOTHING_SENT}", card=_card(task), options=(replies.CANCEL,))
+
+
+def grouped(number: str) -> str:
+    return " ".join(re.findall(".{1,4}", number))
 
 
 def _card(task: Task) -> Card:
@@ -104,7 +122,7 @@ def _card(task: Task) -> Card:
     for name in ("bill", "recipient", "bank", "wallet", "number", "amount", "from"):
         if name in d:
             label = replies.PHONE_ROW if name == "number" and d.get("way") in (PHONE, WALLET) else replies.ROWS[name]
-            value = f"{Decimal(d[name]):,} ብር" if name == "amount" else " ".join(re.findall(".{1,4}", d[name])) if name == "number" else d[name]
+            value = f"{Decimal(d[name]):,} ብር" if name == "amount" else grouped(d[name]) if name == "number" else d[name]
             rows.append((label, value))
     return Card(replies.SERVICE["bill" if task.kind == "bill" else d["way"]], tuple(rows))
 

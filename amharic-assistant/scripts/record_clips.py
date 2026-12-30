@@ -11,6 +11,7 @@ kept in build/takes; run it again after a change and only new sentences are reco
 from __future__ import annotations
 
 import json
+import re
 import multiprocessing
 import sys
 from pathlib import Path
@@ -30,6 +31,7 @@ def fixed() -> list[str]:
     texts += [replies.account_not_held(name) for _, name, _ in balances._KINDS]
     texts += [f"ይህ ሂሳብ {s} ነው።" for s in replies.STATUS.values()]
     texts += [f"{o.label}።" for o in (*replies.START, replies.SPECIALIST)]
+    texts += [part for t in (replies.HEARD_NUMBER, replies.CHECK_NUMBER) for part in re.split(r"(?<=።)\s+", t) if "{" not in part]
     return texts
 
 
