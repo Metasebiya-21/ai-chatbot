@@ -60,8 +60,8 @@ class Mind(Oracle):
         self._closest = Bm25Retriever(self._pages)
 
     def warm_up(self) -> None:
-        upto = self._system.rfind(self._pages[-1].text)  # the pages come first, so other instructions after them can use the same copy
-        key = f"{self._model.model_id}{self._strength}{self._system[:upto]}"
+        # The name covers the whole text: a copy that was loaded from the disk cannot be cut and continued with other instructions.
+        key = f"{self._model.model_id}{self._strength}{self._system}"
         name = f"mind-{hashlib.sha256(key.encode()).hexdigest()[:16]}.bin"
         self._model.complete([{"role": "user", "content": "ሰላም"}], 1, self._strength, SLOT)  # sets the add-on first, or the slot is emptied
         loaded = self._model.slot(SLOT, "restore", name, READ)
