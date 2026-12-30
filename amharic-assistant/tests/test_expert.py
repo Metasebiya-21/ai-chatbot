@@ -5,9 +5,9 @@ import time
 
 import pytest
 
-from bank_assistant import turns
+from bank_assistant import replies, turns
 from bank_assistant.adapters.oracle import Explained, Oracle, _split
-from bank_assistant.models import Document, ReplyKind
+from bank_assistant.models import Document, Hit, ReplyKind
 from test_assistant import Chat
 from test_talker import StandIn
 
@@ -19,6 +19,7 @@ SECRET = Document("staff", "ለሠራተኞች", "የውስጥ መመሪያ", "1
 
 class Model:
     model_id = "m"
+    empty = 0  # how many tries leave an empty copy
 
     def __init__(self, said, sure=0.9, chat=()):
         self.said, self.sure, self.chat, self.asked, self.slots = list(said), sure, list(chat), [], []
@@ -39,9 +40,10 @@ class Model:
         import re
         return {int(n) for n in re.findall(r"\d+", text.replace(",", ""))}
 
-    def slot(self, slot, action, name):
+    def slot(self, slot, action, name, at_least):
         self.slots.append((action, name))
-        return action == "save"
+        assert at_least > 100
+        return action == "save" and len(self.slots) > self.empty
 
 
 def explain(said, text="?", **more):
@@ -92,6 +94,14 @@ def test_reading_the_documents_is_kept_for_the_next_start():
     assert [a for a, _ in model.slots] == ["restore", "save"] and model.slots[0][1] == model.slots[1][1]
 
 
+def test_an_empty_copy_is_kept_again(monkeypatch):
+    monkeypatch.setattr("bank_assistant.adapters.oracle.time.sleep", lambda s: None)
+    model = Model(["x"] * 3)
+    model.empty = 2
+    Oracle(model, [CARD]).warm_up()
+    assert [a for a, _ in model.slots] == ["restore", "save", "save"]
+
+
 @pytest.mark.parametrize("said, numbers, reply", [
     ("[1, 2]\nሰላም።", [1, 2], "ሰላም።"), ("ሰላም።", [], "ሰላም።"), ("[0] **ሰላም** [3]", [0], "ሰላም")])
 def test_the_line_with_pages_is_never_shown(said, numbers, reply):
@@ -127,6 +137,41 @@ def test_a_broad_question_gets_an_overview_and_a_short_reply_goes_on_with_it():
 def test_what_does_not_hold_is_replaced_by_the_documents_own_words():
     reply = talk(Explained("ነፃ ነው።", (CARD,), False, "0.1"))("ስለ ካርድ ንገረኝ")
     assert reply.text == CARD.text and reply.source is CARD
+
+
+class Agrees:
+    """Finds the page about blocking a card and agrees that it holds the answer."""
+    grades = False
+
+    def __init__(self, holds=True):
+        self.holds = holds
+
+    def named(self, text): return None
+    def about_service(self, text): return True
+    def find(self, text): return [CARD]
+    def answers(self, text, document): return self.holds
+
+
+def test_a_question_that_one_page_answers_gets_that_page_and_not_an_explanation():
+    chat = talk(OVERVIEW)
+    chat.assistant._grader = Agrees()
+    chat.assistant._retriever.search = lambda text, k: [Hit(CARD, 0.5)]
+    reply = chat("ካርድ ለማገድ ምን ያስፈልጋል?")
+    assert reply.text == CARD.text and reply.source is CARD and not chat.assistant.expert.asked
+    assert chat("ስለ ካርድ ንገረኝ").text == OVERVIEW.text  # a subject, so it is explained
+
+
+def test_a_page_without_the_answer_is_not_quoted():
+    chat = talk(OVERVIEW)
+    chat.assistant._grader = Agrees(holds=False)
+    chat.assistant._retriever.search = lambda text, k: [Hit(CARD, 0.5)]
+    assert chat("ካርድ ለማገድ ምን ያስፈልጋል?").text == OVERVIEW.text
+
+
+def test_an_explanation_says_so_when_it_leaves_out_a_limit():
+    chat = talk(Explained("ያለ ካርድ ብር ማውጣት ይችላሉ።", (ATM,), True, "0.9"))
+    reply = chat("ስለ ኤቲኤም ንገረኝ")
+    assert reply.text.endswith(replies.MORE_ON_PAGE) and ATM.title in [o.label for o in reply.options]
 
 
 def test_an_overview_that_does_not_hold_is_never_shown():

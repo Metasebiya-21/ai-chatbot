@@ -66,7 +66,7 @@ PAY = re.compile(r"(?:^|\s)(?:ላክ|ላኪ|ላኩ|ክፈል|ክፈይ|ክፈሉ
 PAYS = re.compile(PAY.pattern + "|መላክ")
 WORRY = re.compile(r"(?:^|\s)(?:አበ|አላበ|ላበ|ያበ|ተበ|ልበ|ይበ|አልበ|እበ|ብናበ|ስለተበ)[ደድ][ረርሩራሪሬሮ]|(?:መክፈል|መመለስ|መቆጠብ)\S*\s+(?:አልች|አልቻ|አቃተ|አቅቶ|ከበደ|ከብዶ)")
 # "Who are you?", "are you a person?", "what can you do?"
-WHO = re.compile(r"(?:^|\s)(?:ማን|ምንድን|ምንድ|ምን|ሰው|ሮቦት|ማሽን)\s?(?:ነህ|ነሽ|ነዎት|ናችሁ)(?:\W|$)|ምን (?:ማድረግ|መ[ስሥ]ራት|ልትረዳኝ|ልትረጂኝ|ሊረዱኝ) (?:ትችላለህ|ትችያለሽ|ይችላሉ|ትችላላችሁ)|ምን ት[ሰሠ]ራለህ|ምን(?:ድን|ድ)?\s?(?:ነው\s)?እየ[ሰሠ]ራ[ህሽ]|የ(?:ትኛው|ማን) ባንክ (?:ነ|ረዳት)|ስም[ህሽዎ]ን? ማን|መተግበሪያው(?:ን)? (?:ስም|ምንድን ነው|ምን ይባላል)")
+WHO = re.compile(r"(?:^|\s)(?:ማን|ምንድን|ምንድ|ምን|ሰው|ሮቦት|ማሽን)\s?(?:ነህ|ነሽ|ነዎት|ናችሁ)(?:\W|$)|ምን (?:ማድረግ|መ[ስሥ]ራት|ልትረዳኝ|ልትረጂኝ|ሊረዱኝ) (?:ትችላለህ|ትችያለሽ|ይችላሉ|ትችላላችሁ)|ምን ት[ሰሠ]ራለህ|ምን(?:ድን|ድ)?\s?(?:ነው\s)?እየ[ሰሠ]ራ[ህሽ]|የ(?:ትኛው|ማን) ባንክ (?:ነ|ረዳት)|ስም[ህሽዎ]ን? ማን|ማን (?:ነው )?የ?(?:[ሰሠ]ራ|ፈጠረ)[ህሽ](?:\W|$)|የ(?:[ሰሠ]ራ|ፈጠረ)[ህሽ] ማን|መተግበሪያው(?:ን)? (?:ስም|ምንድን ነው|ምን ይባላል)")
 # "Tell me about cards", "what is an overdraft?", "how do I ...": asks to have something explained.
 EXPLAIN = re.compile(r"(?:^|\s)ስለ\s?\S|ንገረኝ|ንገሪኝ|ንገሩኝ|ይንገሩኝ|አስረዳ|አብራራ|ማወቅ|እንዴት|ምንድን|ምንድነው|ልዩነት|ምን ምን|ምን አላችሁ|ጥያቄ")
 TOPIC = re.compile(r"(?:^|\s)ስለ\s?\S|ማወቅ|ምን ምን|ምን አላችሁ|ምን አለ|ጥያቄ|ልዩነት|ኦቨርድራፍት|መተግበሪያ|(?:^|\s)[የበ]?አ[ፑፕ]")  # so clear that the model need not be asked whether it is about the bank
@@ -85,6 +85,12 @@ ACCOUNT = re.compile(r"ቀሪ|[ሂሒ]ሳቤ|አካውንቴ|ስንት|ምን �
 AIRTIME = re.compile(r"(?=.*(?:ካርድ|የአየር ሰዓት|ኤርታይም)).*(?:^|\s)ሙ[ላይ](?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
 # "My name is ...": a greeting, although the router does not know the name.
 MY_NAME = re.compile(r"(?:ሰላም[\s፣,]+)?(?:እኔ\s+)?(?:ስሜ\s+(?!ማን|ምን|ስህተት|የተሳሳተ|ትክክል)\S+(?:\s+\S+)?\s+ነው|(?!ማን|ምን)\S+(?:\s+\S+)?\s+እባላለሁ)[\s።.!]*")
+THANKS = r"(?:(?:እሺ|በጣም|ስለ እርዳታዎ|ስለ መልስዎ|ስለ እርዳታህ)[\s፣,]+)*(?:አመሰግናለሁ|አመሰግናለው|እናመሰግናለን|እግዜር ይስጥልኝ|እግዚአብሔር ይስጥልኝ)"
+PARTING = r"(?:ደህና (?:ሁን|ሁኑ|ሁኚ|ይሁኑ|ዋል|ዋሉ|እደር|እደሩ)|ቻው(?: ቻው)?|መልካም (?:ቀን|ምሽት|ሌሊት))"
+THANKS_OR_BYE = re.compile(rf"(?:{THANKS}|{PARTING})(?:[\s፣,።.!]+(?:{THANKS}|{PARTING}))*[\s።.!]*")
+THANKS_FIRST = re.compile(rf"{THANKS}[\s፣,።.!]+(?:(?:ግን|እና|ደግሞ)\s+)?(?=\S)")  # "thank you, but what is the fee?": the question is what counts
+NAMED = re.compile(r"^(?:ሰላም[\s፣,]+)?(?:እኔ\s+)?(?:ስሜ\s+)?|\s+(?:ነው|እባላለሁ)[\s።.!]*$")  # what stands around the name in MY_NAME
+SUM_WORDS = re.compile(r"(?:ሲ|ቢ)(?:ባዛ|ደመር|ቀነስ|ካፈል)|ሲደመሩ|ቢደመሩ")
 WALLETS = re.compile(r"ዋሌት|ወኪል")
 CHANGE = re.compile(r"(?:^|\s)አይ(?:\W|$)|ሳይሆን|ተሳስ|ማለቴ|አይደለም|ይሁን|ቀይር")
 WAITS = re.compile(r"[?？]|ወይስ|ይንገሩኝ|ያስገቡ")
@@ -110,11 +116,21 @@ class Assistant:
         # Fixed help for a lost card, so a customer in a hurry is not just told "not yet".
         self.lost_card: Document | None = None
 
+    def prepare(self, session: Session) -> None:
+        """The chat was opened. Nothing depends on this: without it, only the first small talk is slower."""
+        if self._talker:
+            try:
+                self._talker.prepare(self._bank.accounts(session.customer_id))
+            except (BankUnavailable, OSError):
+                pass
+
     def handle(self, session: Session, text: str) -> Reply:
         start, trace = time.perf_counter(), Trace()
         text = self.names.usual(text.strip()) if self.names else text.strip()
         text = self.banks.usual(text) if self.banks else text
         text = usual_words(text) if self._reader else text
+        if self._reader and not THANKS_OR_BYE.fullmatch(text):
+            text = THANKS_FIRST.sub("", text, count=1) if THANKS_FIRST.match(text) else text
         if self._talker and self._talker.urgent(text):
             reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
         else:
@@ -130,8 +146,10 @@ class Assistant:
                 self._remember(session, text, reply, trace)
             elif self._talker:
                 reply = self._with_talker(session, meant, reply, trace)
-            if reply.kind is ReplyKind.UNSURE and not any(s["step"] == "explain" for s in trace.steps):
+            about_product = any(s["step"] == "the other product" for s in trace.steps) and not TOPIC.search(text)
+            if reply.kind is ReplyKind.UNSURE and not about_product and not any(s["step"] == "explain" for s in trace.steps):
                 # The fixed "I am not sure" is the last resort. It is what customers met most when they just talked.
+                # "How do I register for the wallet?" keeps "no approved information": a fact beside the question would hide that.
                 reply = self._explain(session, text, trace) or reply
             if self._talker and not recalled:
                 self._remember(session, text, reply, trace)
@@ -172,7 +190,7 @@ class Assistant:
             return text
         if self.names and (self.names.about_product(text) or self.names.explain(text)):
             return text  # it says itself what it is about
-        if self._reader and (MY_NAME.fullmatch(text) or AIRTIME.search(text) or WHO.search(text)):
+        if self._reader and (MY_NAME.fullmatch(text) or THANKS_OR_BYE.fullmatch(text) or AIRTIME.search(text) or WHO.search(text)):
             return text
         if any(fold(d.title) == fold(text) for d in session.offered) or self._grader and self._grader.named(text):
             return text
@@ -458,14 +476,21 @@ class Assistant:
         if self.names and self.names.about_product(text) and (not _orders(text) or not PAYS.search(text)) and not (sure and route in (Route.CARD, Route.HUMAN)):
             session.last_route = Route.QUESTION
             return self._about_product(session, text, trace)
-        if (self._goes_on(session, text) or self._asks_to_explain(text, route, sure, trace)) and (said := self._explain(session, text, trace)):
+        goes_on = self._goes_on(session, text)
+        if (goes_on or self._asks_to_explain(text, route, sure, trace)) and (
+                said := (not goes_on and self._one_page(session, text, trace)) or self._explain(session, text, trace)):
             session.last_route = Route.QUESTION
             return said
         airtime = self._reader and AIRTIME.search(text) and not ASKS.search(text) and not DONE.search(text)
         if airtime:
             route, sure, d["found"] = Route.BILL, True, "airtime"
         elif self._reader and MY_NAME.fullmatch(text):
-            route, sure, d["found"] = Route.GREETING, True, "a name"
+            # Written here, because the model misspells names it does not know.
+            d["found"] = "a name"
+            name = NAMED.sub("", text).strip(" ።.!፣,")
+            return Reply(ReplyKind.CHAT, replies.NICE_TO_MEET.format(name=name))
+        elif self._reader and THANKS_OR_BYE.fullmatch(text):
+            route, sure, d["found"] = Route.GREETING, True, "thanks or goodbye"
         unclear = ((not sure or route is Route.OTHER and len(tokens(text)) <= SHORT)
                    and (len(tokens(text)) < COMPLETE or _orders(text)) and not WHAT_TO_DO.search(text))
         if (self._reader and not self._model_asked(session) and memory.may_tell(text) and not ORDER.search(text) and not TOLD.search(text)
@@ -563,11 +588,14 @@ class Assistant:
         """After an explanation: "the second one", "and to another bank?", "tell me more"."""
         return bool(self.expert and session.explaining and not session.task and not session.open_request
                     and (len(tokens(text)) <= 4 or REFERS.search(text)) and not _commands(text) and not OWN_MONEY.search(text)
-                    and not any(p.search(text) for p in (LOST, AIRTIME, TOLD, WHO, WORRY)) and not MY_NAME.fullmatch(text))
+                    and not any(p.search(text) for p in (LOST, AIRTIME, TOLD, WHO, WORRY)) and not MY_NAME.fullmatch(text) and not THANKS_OR_BYE.fullmatch(text))
+
+    def _is_sum(self, text: str) -> bool:
+        return bool(SUM_WORDS.search(text) and self._talker and self._talker.works_out(text))
 
     def _asks_to_explain(self, text: str, route: Route, sure: bool, trace: Trace) -> bool:
         """"Tell me about loans" or "what is an overdraft?", whichever service the router hears in it."""
-        return bool(self.expert and (EXPLAIN.search(text) or TOPIC.search(text)) and not _commands(text) and not OWN_MONEY.search(text)
+        return bool(self.expert and (EXPLAIN.search(text) or TOPIC.search(text)) and not self._is_sum(text) and not _commands(text) and not OWN_MONEY.search(text)
                     and not any(p.search(text) for p in (LOST, TOLD, DONE, WORRY))
                     and not (sure and route in (Route.HUMAN, Route.GREETING))
                     and (TOPIC.search(text) and not SAVING.search(text) or self._about_service(text, trace)))
@@ -578,8 +606,20 @@ class Assistant:
         except (OSError, RuntimeError, KeyError, ValueError):
             return False
 
+    def _one_page(self, session: Session, text: str, trace: Trace) -> Reply | None:
+        """A question that one page clearly answers gets that page: at once, with every step and limit, and often recorded.
+        "Tell me about ..." and "what can the app do?" are for the expert."""
+        if not self._grader or TOPIC.search(text) or balances.writes_secret(text) or self._is_sum(text):
+            return None
+        found, _ = self._second_look(session, text, self._retriever.search(text, 3), trace)
+        if not found or not self._holds_answer(text, found):
+            return None
+        return self._answer(text, found, trace)
+
     def _explain(self, session: Session, text: str, trace: Trace) -> Reply | None:
         """The model's own words about the bank's documents. If they do not hold, the document itself is quoted instead."""
+        if self._is_sum(text):  # a sum, for the talker's own code
+            return None
         if not self.expert or balances.writes_secret(text) or any(s["step"] == "explain" for s in trace.steps):  # once for each message
             return None
         with trace.step("explain") as d:
@@ -601,7 +641,9 @@ class Assistant:
             return Reply(ReplyKind.ANSWER, said.pages[0].text, source=said.pages[0], options=_choices(session.offered))
         if not said.pages:
             return Reply(ReplyKind.CHAT, said.text)
-        return Reply(ReplyKind.ANSWER, said.text, source=said.pages[0], options=_choices(session.offered))
+        left_out = len(said.pages) == 1 and numbers(said.pages[0].text) - numbers(said.text)  # a limit or a fee
+        return Reply(ReplyKind.ANSWER, f"{said.text} {replies.MORE_ON_PAGE}" if left_out else said.text, source=said.pages[0],
+                     options=_choices(session.offered))
 
     # ---------- transfers and bills: the graph in flows.py ----------
 
@@ -733,7 +775,7 @@ class Assistant:
     # ---------- question path ----------
 
     def _question(self, session: Session, text: str, trace: Trace) -> Reply:
-        if self.expert and self._about_service(text, trace) and (said := self._explain(session, text, trace)):
+        if self.expert and self._about_service(text, trace) and (said := self._one_page(session, text, trace) or self._explain(session, text, trace)):
             return said
         if self.expert and not any(s["step"] == "explain" for s in trace.steps):  # not about the bank, or a page after all
             if (self._grader and self._second_look(session, text, self._retriever.search(text, 3), trace)[0]

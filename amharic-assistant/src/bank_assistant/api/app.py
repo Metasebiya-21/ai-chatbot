@@ -247,7 +247,9 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
     def start(body: StartRequest) -> dict[str, str]:
         if body.customer_id not in {c["id"] for c in bank.customers()}:
             raise HTTPException(404, "unknown demo customer")
-        return {"session_id": sessions.start(body.customer_id).session_id}
+        session = sessions.start(body.customer_id)
+        threading.Thread(target=lambda: warmed.wait() and assistant.prepare(session), daemon=True).start()
+        return {"session_id": session.session_id}
 
     @app.post("/api/ask")
     def ask(body: AskRequest) -> dict[str, Any]:

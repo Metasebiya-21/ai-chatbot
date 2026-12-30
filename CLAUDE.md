@@ -31,8 +31,9 @@ uv run --no-sync pytest tests/test_assistant.py -k balance        # a few tests
 ```
 
 `bash run.sh` runs it with Gemma, the Addis Scribe microphone and the Chatterbox voice (both always on) on the CPU (Mac or Linux; [MAC.md](amharic-assistant/MAC.md)). It needs the private pack, which
-it unpacks into `amharic-assistant/private/`. Git ignores that folder; never commit it. Gemma version 6 is the only language
-model in this repository; llama.cpp is just the program that runs it.
+it unpacks into `amharic-assistant/private/`. Git ignores that folder; never commit it. Gemma is the only language
+model here, version 7 by default: a small add-on of the same model file that version 6 uses. `ASSISTANT_GEMMA=6 bash run.sh` goes back
+to version 6, and only one is loaded. llama.cpp is just the program that runs it.
 
 Without models it runs as a typed chat. Model downloads and pinned versions for speech and reading aloud are in
 `amharic-assistant/README.md`.
@@ -88,7 +89,7 @@ text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed
 ```
 
 1. **Guard:** stops empty text, text over 500 characters, and a PIN or password in the chat, in digits or in words. A scam story
-   (`scams.py`: someone met online, or a stranger, wants money for customs, a prize, a visa or a job) gets a fixed warning.
+   (`scams.py`: someone met online, or a stranger, wants money for customs, a prize, a visa or a job, or somebody asks for their code or PIN) gets a fixed warning.
 2. **Tapped option:** if the text is the title of a document just offered, answer from that document.
 3. **Router** (`router.py`): TF-IDF over stemmed words, word pairs and 2 to 4 letter groups, with logistic regression
    weights in `data/router.json`. Nine routes: `balance`, `question`, `transfer`, `card`, `spending`, `bill`, `human`,
@@ -125,7 +126,8 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
 
 **The expert** (`adapters/oracle.py`, `_explain`): broad questions, "tell me about ...", questions about the bank, and short messages
 after an explanation (`_goes_on`) go to plain Gemma, which has every public document and the last 8 messages in front of it.
-It names the pages it used. A reply is shown only if every number in it is in those pages and grader B's question says that nothing was
+A question that one page clearly answers (`_one_page`: both searches agree and the page holds the answer) gets that page instead, with all its steps and limits.
+It names the pages it used. When an explanation leaves out a number of its one page, a fixed sentence points to that page. A reply is shown only if every number in it is in those pages and grader B's question says that nothing was
 added; otherwise the page itself is quoted, or titles are offered. An exact title is still quoted at once, and "I am not sure" is the last
 resort. The documents (about 10,000 tokens for 108 pages) stay in llama-server's slot 1, which nothing else may use: call the model through
 `complete(..., slot=0)`. They are read once, about 2 minutes on 4 CPU cores, and kept in `private/kept/` for the next start. A changed
@@ -148,7 +150,8 @@ Two graders can check this on plain Gemma (add-on off). Each has its own switch;
 
 Words that suggest the customer may be in danger go to the chat model's fixed reply before anything else.
 `run.sh` starts llama-server with `--swa-full`. Without it the shared instructions are read again for most messages (mean reply 5.3 instead
-of 3.2 seconds on 4 CPU cores), so keep it on a server too. A message with nothing to go on (`_unheard`, "ስለ ሲ") is asked again at once.
+of 3.2 seconds on 4 CPU cores), so keep it on a server too. The customer's balance stands in the middle of the
+model's instructions, so `prepare` reads them in five parts when a chat opens: the first greeting takes about 2 seconds instead of 13. A message goes first. A message with nothing to go on (`_unheard`, "ስለ ሲ") is asked again at once.
 A question takes about 1 second and advice about 10 without a GPU; with the graders on, about 5 and 15 to 30.
 
 The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.6, `ANSWER_SCORE` 0.25,

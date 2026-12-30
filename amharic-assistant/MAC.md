@@ -44,6 +44,10 @@ cd ~/bank-demo/amharic-assistant
 bash run.sh
 ```
 
+A newer `gemma-pack.zip` in Downloads is put in by itself. Gemma version 7 is made from the model file that is already there,
+so only 60 MB more is downloaded; it needs 3.5 GB of free disk for a moment. To go back to version 6, start with
+`ASSISTANT_GEMMA=6 bash run.sh`; without it, version 7 runs again. Both use the same file, and only one is loaded.
+
 To stop it, press Control and C in the Terminal window. To get the newest code, run `git pull` before `bash run.sh`.
 
 ## What to expect

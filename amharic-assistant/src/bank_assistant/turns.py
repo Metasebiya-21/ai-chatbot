@@ -54,6 +54,11 @@ def speaking(speech: Speech) -> Iterator[None]:
         _speech.reset(before)
 
 
+def busy() -> bool:
+    """A customer waits for an answer right now."""
+    return _answering > 0
+
+
 def wait_for_quiet() -> None:
     """Before new speech is begun."""
     if (speech := _speech.get()) is None:

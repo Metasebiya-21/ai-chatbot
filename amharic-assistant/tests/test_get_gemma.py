@@ -26,3 +26,29 @@ def test_pieces_are_joined_and_a_stopped_download_carries_on(tmp_path, monkeypat
         model = tmp_path / "app/brain/gemma-amharic.gguf"
         assert model.read_bytes() == wanted
         model.unlink()
+
+
+def test_a_newer_model_is_made_from_the_one_that_is_here(tmp_path, monkeypatch):
+    public, own, tail = b"0123456789" * 3, b"new-", b"T" * 40
+    whole = own + public[5:9] + tail
+    recipe = {"url": "u", "size": len(whole), "sha256": hashlib.sha256(whole).hexdigest(),
+              "pieces": [["pack", 0, 4], ["url", 5, 4], ["url", 100, 40]]}
+    (tmp_path / "app/brain").mkdir(parents=True)
+    (tmp_path / "model.json").write_text(json.dumps(recipe))
+    (tmp_path / "model-start.bin").write_bytes(own)
+    asked = []
+
+    def curl(url, into, first, last, quiet=False):
+        asked.append(first)
+        with open(into, "ab") as f:
+            f.write(public[first:last + 1] if first < 100 else tail)
+
+    monkeypatch.setattr(get_gemma, "curl", curl)
+    model = tmp_path / "app/brain/gemma-amharic.gguf"
+    model.write_bytes(b"older start!" + tail)
+    get_gemma.get_model(tmp_path)
+    assert model.read_bytes() == whole and asked == [5]
+    asked.clear()
+    model.write_bytes(b"something else that is damaged, and longer than the last piece")
+    get_gemma.get_model(tmp_path)
+    assert model.read_bytes() == whole and 100 in asked
