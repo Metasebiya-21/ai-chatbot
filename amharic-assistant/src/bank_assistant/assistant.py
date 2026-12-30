@@ -14,7 +14,7 @@ import time
 from dataclasses import replace
 
 from bank_assistant import balances, flows, memory, replies, scams
-from bank_assistant.amharic import fold, heard_dont, hide, mask, names_secret, spells_number, tokens, usual_words
+from bank_assistant.amharic import fold, heard_dont, hide, mask, names_secret, spells_number, stem, tokens, usual_words
 from bank_assistant.banks import Banks
 from bank_assistant.names import Names
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
@@ -56,6 +56,8 @@ BARE_TRANSFER = re.compile(r"(?:(?:እባክህ|እባክሽ|እባክዎ|እባ
 YES = re.compile(r"(?:አዎ|እሺ|አረጋግጥ|አረጋግጣለሁ|ላክ|ላከው|ላኪው|ይላክ|ክፈል|ትክክል ነው)(?:[\s፣]+(?:አዎ|እሺ|ላክ|ላከው|ላኪው|ክፈል|ትክክል ነው))?")
 NO = re.compile(r"(?:(?:አይ|አይደለም|ትክክል|ስህተት|ልክ|ነው|እንደገና|ተሳስተሃል|ተሳስተሻል|ተሳስተዋል)(?:[\s፣,።.!]+|$))+")
 # The same with nothing open: a yes, okay, "send" or "pay" and no other word.
+FOR_WHOM = re.compile(r"ለ\S+(?:\s+\S+)?\s+(?:\d[\d,]*|(?:\S+\s+){0,4}\S+)\s*ብር")  # "ለአቤል ሃምሳ ብር", with no verb
+EMPTY = {"ባንክ", "ባንኩ", "ስለ", "እና", "ብር", "ነው", "ሂሳብ"}  # says little alone, so it does not make a message clear
 BARE_YES = re.compile(r"(?:(?:አዎ|አዎን|እሺ|ኦኬ|በቃ|ላክ|ላኪ|ላኩ|ላከው|ላኪው|ላክልኝ|ላኪልኝ|ይላክ|ክፈል|ክፈይ|ክፈለው|ክፈልልኝ|ይከፈል|አረጋግጥ|አረጋግጣለሁ|ቀጥል|ትክክል ነው)(?:[\s፣,።.!]+|$))+")
 # "Send Abebe 150 birr" while the chat model fills in airtime: it names someone else and an amount, so it is a new order.
 NEW_ORDER = re.compile(r"(?=.*\d)(?!.*(?:ካርድ|ኤርታይም|የአየር ሰዓት|ለራሴ|ለኔ|ለእኔ))(?=.*(?:^|\s)[ለየ]\S+\s).*(?:^|\s)(?:ላክ|ላኪ|ላኩ|አስተላልፍ|አስተላልፊ|ክፈል|ክፈይ|ክፈሉ)(?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
@@ -91,6 +93,7 @@ class Assistant:
         self.names: Names | None = None  # what the bank and its app are called
         self.banks: Banks | None = None  # the other banks' names, and how long account numbers usually are
         self.who = replies.who()
+        self._known: set[str] | None = None  # every word of the training questions and the documents
         self.about_product: tuple[Document, ...] = ()  # the only documents that may answer a question about the bank's other product
         self.start = replies.START  # requests to tap; a document set can bring its own
         # Fixed help for a lost card, so a customer in a hurry is not just told "not yet".
@@ -104,6 +107,10 @@ class Assistant:
         if self._talker and self._talker.urgent(text):
             reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
         else:
+            if self._unheard(session, text):
+                with trace.step("cut off or misheard") as d:
+                    d["found"] = "no word that it knows"
+                return self._done(session, text, Reply(ReplyKind.CHAT, replies.SAY_AGAIN, options=self.start), trace, start)
             warn = scams.story(text)  # these words go to the rules as they are
             meant = text if warn or session.closed and BARE_YES.fullmatch(text) else self._meant(session, text, trace)
             recalled = None if warn else self._recall(session, text, trace) or self._nothing_open(session, text, trace)
@@ -121,6 +128,9 @@ class Assistant:
                 reply = Reply(ReplyKind.HANDOFF, replies.HANDOFF, options=reply.options)
         elif reply.kind is not ReplyKind.UNAVAILABLE:
             session.misses = 0
+        return self._done(session, text, reply, trace, start)
+
+    def _done(self, session: Session, text: str, reply: Reply, trace: Trace, start: float) -> Reply:
         reply.trace = trace.steps
         self._audit.record({
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],  # the id itself opens the session
@@ -161,6 +171,17 @@ class Assistant:
                 meant = text
             d["read_as"] = mask(meant) if meant != text else "as written"
         return meant
+
+    def _unheard(self, session: Session, text: str) -> bool:
+        """Nothing to go on: "ስለ ሲ" (cut off by the microphone), or a bank that does not exist and no other known word. Asking again
+        takes no time, and the chat model would make something of it. A single unknown word may be small talk, so that goes on."""
+        words = [w for w in tokens(text) if w not in EMPTY and len(w) > 1]
+        if (not self._reader or session.task or session.open_request or BARE_YES.fullmatch(text) or not 0 < len(tokens(text)) <= 4
+                or re.search(r"[\d?？]", text) or spells_number(text) or MY_NAME.fullmatch(text) or self._points_back(session, text)):
+            return False
+        if self._known is None:
+            self._known = self._router.words | {stem(w) for w in (*self._router.words, *self._retriever.words)}
+        return not words or tokens(text)[-1] == "ባንክ" and not any(w in self._known or stem(w) in self._known for w in words)
 
     def _points_back(self, session: Session, text: str) -> str:
         if not self._talker or not session.turns:
@@ -560,11 +581,14 @@ class Assistant:
         reading = self._read(text, task, trace)
         if reading is None:
             return None
-        if ORDER.search(text) and not CHANGE.search(text) and reading.kind and (
+        if (ORDER.search(text) or FOR_WHOM.fullmatch(text.strip(" ።.!"))) and not CHANGE.search(text) and reading.kind and (
                 reading.kind != task.kind or task.details.get("recipient", reading.details.get("recipient")) != reading.details.get("recipient")
                 or "bill" in reading.details and "bill" in task.details):
+            new = "recipient" in task.details or reading.kind != task.kind
             session.task = flows.Task(reading.kind, said=[text])  # "send Sara 200" in the middle of another one
-            return self._step(session, reading.details, trace, unclear=reading.unclear)
+            reply = self._step(session, reading.details, trace, unclear=reading.unclear)
+            reply.text = f"{replies.NEW_TRANSFER} {reply.text}" if new else reply.text  # nothing changes without a word
+            return reply
         if task.paused and not reading.details and not reading.unclear:
             return None
         task.said = [*task.said, hide(text)][-4:]

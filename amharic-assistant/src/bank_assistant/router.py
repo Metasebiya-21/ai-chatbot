@@ -37,6 +37,11 @@ class LinearRouter:
     def load(cls, path: Path) -> LinearRouter:
         return cls(json.loads(path.read_text(encoding="utf-8")))
 
+    @property
+    def words(self) -> set[str]:
+        """The words it was trained on."""
+        return {f[2:] for f in self._idf if f.startswith("w:") and " " not in f}
+
     def route(self, text: str) -> Routing:
         tf = {f: (1 + math.log(n)) * self._idf[f] for f, n in Counter(features(text)).items() if f in self._idf}
         if not tf:

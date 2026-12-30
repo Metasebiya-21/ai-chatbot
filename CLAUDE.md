@@ -116,7 +116,7 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
 2. **Open task** (`flows.py`, `_continue_task`): transfers and bills are a small state graph. The task holds the details
    so far and the question just asked. The model only reads details out of the words (`read`); the code picks the next
    step and writes every question. Where the money goes never changes on a guess: two banks in one message, a phone number
-   where an account number was asked, or an unclear number are asked about again (`Reading.unclear`). An account number said in words can come in any grouping (`said_number` in `amharic.py`): if it can be read in two ways the assistant asks again, and it never fills in a missing digit. The question just asked and the word "birr" decide whether a number is an account or money. **No number is refused for its length or its first digits** (decided). A number put together from words is read back (`check`) before the card, and so is one that is longer or shorter than that bank's usually are (`banks.py`); a yes is enough to go on. A misheard word never replaces the recipient. Another question half way is answered and the task waits. Nothing can be sent.
+   where an account number was asked, or an unclear number are asked about again (`Reading.unclear`). An account number said in words can come in any grouping (`said_number` in `amharic.py`): if it can be read in two ways the assistant asks again, and it never fills in a missing digit. The question just asked and the word "birr" decide whether a number is an account or money. **No number is refused for its length or its first digits** (decided). A number put together from words is read back (`check`) before the card, and so is one that is longer or shorter than that bank's usually are (`banks.py`); a yes is enough to go on. A misheard word never replaces the recipient. Another question half way is answered and the task waits. Another transfer half way starts anew and says so. Nothing can be sent.
    After a cancel, a bare "yes" or "send" gets a fixed reply (`_nothing_open`), and a new transfer order wins over an open airtime
    request (`NEW_ORDER`). The model never sees these, because it brought the old request back.
 3. **About** (`about_service`): a question about the bank gets a document, titles to tap or "no answer", never the
@@ -138,6 +138,8 @@ Two graders can check this on plain Gemma (add-on off). Each has its own switch;
   The advice file's number rule comes first, then the NLI model (`adapters/nli.py`) or, without one, Gemma. Keep both.
 
 Words that suggest the customer may be in danger go to the chat model's fixed reply before anything else.
+`run.sh` starts llama-server with `--swa-full`. Without it the shared instructions are read again for most messages (mean reply 5.3 instead
+of 3.2 seconds on 4 CPU cores), so keep it on a server too. A message with nothing to go on (`_unheard`, "ስለ ሲ") is asked again at once.
 A question takes about 1 second and advice about 10 without a GPU; with the graders on, about 5 and 15 to 30.
 
 The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.6, `ANSWER_SCORE` 0.25,

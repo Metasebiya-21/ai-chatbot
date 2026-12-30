@@ -18,6 +18,8 @@ class BankUnavailable(Exception):
 
 
 class Router(Protocol):
+    words: Set[str]  # the words it was trained on
+
     def route(self, text: str) -> Routing: ...
 
 

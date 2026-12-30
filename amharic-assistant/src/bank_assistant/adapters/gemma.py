@@ -176,7 +176,6 @@ class GemmaTalker:
         self._talks: dict[str, object] = {}
         self._memory = threading.Lock()  # for _talks. Never held while the model works, so a fixed reply does not wait for it
         self._server = self._chat.start()
-        self._slots = self._count_slots()
         self._chat.model = self._model  # the same request as the private code makes, but in the add-on's own slot
         self._news, self._newest = threading.Event(), 0.0
         threading.Thread(target=self._compact, daemon=True).start()
@@ -270,6 +269,8 @@ class GemmaTalker:
         self._ask([{"role": "system", "content": system}, {"role": "user", "content": "ሰላም"}], 1, self._chat.STRENGTH)
         self.complete([{"role": "user", "content": READ.format(context="", text="ሰላም")}], 1, scale=0)
         self.kind("ሰላም")
+        self.guess("ሰላም")
+        self.complete([{"role": "user", "content": RESOLVE.format(chat="", text="ሰላም")}], 1, scale=0)
         self.complete(facts.request([], ["ሰላም"]), 1, scale=0)
 
     def read(self, text: str, task: Task | None) -> Reading | None:
@@ -525,20 +526,9 @@ class GemmaTalker:
         messages = [{"role": "system", "content": system or self._chat.SYSTEM}, *history]
         return self._send(messages, 200, self._chat.STRENGTH)["message"]["content"].strip()
 
-    def _count_slots(self) -> int:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{self._chat.PORT}/props", timeout=10) as r:
-                return int(json.load(r).get("total_slots", 1))
-        except (OSError, ValueError):
-            return 1
-
     def _send(self, messages, max_tokens: int, strength: float, **more) -> dict:
-        """llama.cpp forgets the instructions it has read whenever the add-on goes on or off in a slot, and reads them again
-        (5 to 10 seconds without a GPU). So plain Gemma has one slot and Gemma with the add-on the other."""
         body = {"messages": messages, "temperature": 0, "max_tokens": max_tokens, "lora": [{"id": 0, "scale": strength}],
                 "chat_template_kwargs": {"enable_thinking": False}, **more}
-        if self._slots > 1:
-            body["id_slot"] = 1 if strength else 0
         request = urllib.request.Request(f"http://127.0.0.1:{self._chat.PORT}/v1/chat/completions",
                                          json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=300) as r:

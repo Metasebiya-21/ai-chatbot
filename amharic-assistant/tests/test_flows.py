@@ -433,3 +433,21 @@ def test_another_number_that_is_unclear_drops_the_one_read_back():
     task = spoken_number()
     task.asked = "check"
     assert flows.reply(task, None, flows.NUMBER).text == replies.NUMBER_UNCLEAR and "number" not in task.details
+
+
+@pytest.mark.parametrize("text", ["ለሰብለ 200 ብር ላክ", "ለሰብለ ሁለት መቶ ብር"])
+def test_a_new_transfer_half_way_starts_again_and_says_so(text):
+    chat = talk()
+    reply = chat(text)
+    assert reply.text.startswith(replies.NEW_TRANSFER) and chat.session.task.asked == "way"
+    assert chat.session.task.details == {"recipient": "ሰብለ", "amount": "200"}
+
+
+def test_a_message_with_nothing_to_go_on_is_asked_again_at_once():
+    model = Reads()
+    chat = Chat(talker=model, reader=model)
+    for text in ("ስለ ሲ", "ጵጵ ለጨጨ ባንክ"):
+        assert chat(text).text == replies.SAY_AGAIN
+    assert not model.heard
+    for text in ("ሰላም", "ጵጵጵ", "ቀሪ ሂሳብ", "ስለ ካርድ"):  # one unknown word may be a name or small talk
+        assert chat(text).text != replies.SAY_AGAIN
