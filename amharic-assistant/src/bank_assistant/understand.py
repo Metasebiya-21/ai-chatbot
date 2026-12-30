@@ -338,7 +338,8 @@ class Understanding:
             if "bank" in found and self._base.names and re.search(r"ዚሁ|ይህ", self._base.names.usual(found["bank"])):  # the customer's own bank by its name
                 del found["bank"]
                 found["way"] = flows.OWN
-            if "bank" in found and found.get("way", flows.OTHER) != flows.OTHER or self._banks_named(text) > 1:
+            if "bank" in found and found.get("way", flows.OTHER) != flows.OTHER or self._banks_named(text) > 1 or (
+                    "bank" in found and any(w == flows.OWN and words.search(text) for w, words in WAYS_SAID)):
                 unclear = flows.WAY  # two places for one sum: never chosen here
             elif "bank" in found:
                 found["way"] = flows.OTHER

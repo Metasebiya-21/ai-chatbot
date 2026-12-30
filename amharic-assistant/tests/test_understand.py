@@ -240,3 +240,8 @@ def test_a_reply_is_checked_against_the_page_it_was_taken_from():
 def test_how_to_send_is_asked_when_nobody_said_it():
     chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank")
     assert chat("ለአበበ 150 ብር ላክ").text == replies.ASK["way"]
+
+
+def test_this_bank_and_another_bank_in_one_message_is_asked():
+    chat = talk("send | to: አበበ | amount: 150 ብር | bank: ጮራ ባንክ")
+    assert chat("ለአበበ 150 ብር በዚሁ ባንክ ወደ ጮራ ባንክ ላክ").text.startswith(replies.BOTH_BANKS)
