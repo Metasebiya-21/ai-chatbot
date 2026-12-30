@@ -1,0 +1,66 @@
+"""Who goes first when the voice and the chat model share one processor: the answer does.
+
+Making speech takes a minute without a GPU. Done at the same time as an answer, each slows the other down, and an answer
+that takes ten seconds took minutes. So the voice stops between two steps while a customer waits for an answer, and it
+gives up when nobody waits for the speech any more.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+LONGEST = 90.0  # seconds one speech stands back in all, so that a busy server still speaks
+_changed = threading.Condition()
+_answering = 0
+
+
+class Stopped(Exception):
+    """Nobody waits for this speech any more."""
+
+
+class Speech:
+    def __init__(self) -> None:
+        self.stop, self.waited = threading.Event(), 0.0
+
+
+_speech: ContextVar[Speech | None] = ContextVar("speech", default=None)
+
+
+@contextmanager
+def answering() -> Iterator[None]:
+    global _answering
+    with _changed:
+        _answering += 1
+    try:
+        yield
+    finally:
+        with _changed:
+            _answering -= 1
+            _changed.notify_all()
+
+
+@contextmanager
+def speaking(speech: Speech) -> Iterator[None]:
+    before = _speech.set(speech)
+    try:
+        yield
+    finally:
+        _speech.reset(before)
+
+
+def give_way(*_: object) -> None:
+    """Called by the voice before each step. Outside a request, as when recording clips, it does nothing."""
+    if (speech := _speech.get()) is None:
+        return
+    start = time.monotonic()
+    before = speech.waited
+    with _changed:
+        while _answering and not speech.stop.is_set() and speech.waited < LONGEST:
+            _changed.wait(0.3)
+            speech.waited = before + time.monotonic() - start
+    if speech.stop.is_set():
+        raise Stopped

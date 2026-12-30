@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Set
 
-from bank_assistant.amharic import stem, tokens
+from bank_assistant.amharic import hide, names_secret, stem, tokens
 from bank_assistant.search import terms
 
 SAID, OWN_LIFE, NEW_WORD, SAME_WORD = "said so", "the customer's own life", "a word only the customer used", "a word the customer used"
@@ -36,6 +36,8 @@ _OF_THE_BANK = re.compile(r"ካርድ|[ሂሒ]ሳቤ|አካውንቴ|አፑ|አ�
 
 
 def may_tell(text: str) -> bool:
+    if names_secret(text) or hide(text) != text:
+        return False  # "noted" would be untrue: it is never kept
     return len(text.split()) >= 3 and bool(_ONESELF.search(text)) and not (_ASKS.search(text) or _OF_THE_BANK.search(text))
 
 

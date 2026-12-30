@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from bank_assistant import amharic
 from bank_assistant.amharic import fold, stem, tokens
 
 # Order matters: "የልጆች ቁጠባ" is a child account, not a savings account.
@@ -58,6 +59,6 @@ def names_other_bank(text: str) -> bool:
 
 
 def writes_secret(text: str) -> bool:
-    """A PIN or password typed into the chat: a short number next to the word for it."""
+    """A PIN or password in the chat: a short number, in digits or in words, next to the word for it."""
     folded = fold(text)
-    return bool(re.search(r"(?<!\d)\d{4,6}(?!\d| ብር)", folded)) and any(w in folded for w in SECRET_WORDS)
+    return amharic.writes_secret(text) or bool(re.search(r"(?<!\d)\d{4,6}(?!\d| ብር)", folded)) and any(w in folded for w in SECRET_WORDS)

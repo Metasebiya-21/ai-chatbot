@@ -72,6 +72,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_NLI_DIR` | Folder with `model.onnx` and `tokenizer.json` of an NLI model. It then does grader B's check instead of the chat model, sentence by sentence (`ASSISTANT_NLI_BY_SENTENCE`, `on` by default). Needs the `check` extra and 1.1 GB of memory. `run.sh` uses `private/nli` if it is there |
 | `ASSISTANT_CHECK_ANSWER` | `on` or `off` (default). "Answer or say not found": before a document is quoted, plain Gemma gets only its text and either answers or says that the answer is not there. Then the customer is told so, or, if the message is a worry about money and no question about the bank, gets the approved advice. Gemma's wording is never shown. Testers can switch it on the screen (`check_answer`) |
 | `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
+| `ASSISTANT_NAMES` | JSON file with what the bank and its app are called and how people say it (`names.py`). They become "this bank" and "the app" in a message, and the assistant says them when asked who it is. `run.sh` uses `private/names.json`. Real names stay out of this repository |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
 
 ### How it decides
@@ -84,7 +85,7 @@ text -> guard -> tapped option? -> router -> balance path  -> bank API  -> fixed
                                           -> question path -> documents -> the document's own words
 ```
 
-1. **Guard:** stops empty text, text over 500 characters, and a PIN or password typed into the chat. A scam story
+1. **Guard:** stops empty text, text over 500 characters, and a PIN or password in the chat, in digits or in words. A scam story
    (`scams.py`: someone met online, or a stranger, wants money for customs, a prize, a visa or a job) gets a fixed warning.
 2. **Tapped option:** if the text is the title of a document just offered, answer from that document.
 3. **Router** (`router.py`): TF-IDF over stemmed words, word pairs and 2 to 4 letter groups, with logistic regression
@@ -113,7 +114,8 @@ With a chat model (`adapters/gemma.py`), three things happen before the router:
    sure (0.8) of a fact, because a worry that only gets "noted" is worse than a fact that gets advice.
 2. **Open task** (`flows.py`, `_continue_task`): transfers and bills are a small state graph. The task holds the details
    so far and the question just asked. The model only reads details out of the words (`read`); the code picks the next
-   step and writes every question. Another question half way is answered and the task waits. Nothing can be sent.
+   step and writes every question. Where the money goes never changes on a guess: two banks in one message, a phone number
+   where an account number was asked, or an unclear number are asked about again (`Reading.unclear`). Another question half way is answered and the task waits. Nothing can be sent.
    After a cancel, a bare "yes" or "send" gets a fixed reply (`_nothing_open`), and a new transfer order wins over an open airtime
    request (`NEW_ORDER`). The model never sees these, because it brought the old request back.
 3. **About** (`about_service`): a question about the bank gets a document, titles to tap or "no answer", never the
@@ -156,6 +158,8 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
   to one exact sentence and one voice, so a changed sentence is made fresh until it is recorded again. Balances, names and
   the chat model's words are never recorded.
 - Without a GPU, Hohe takes about 2 to 6 seconds a clip, and Chatterbox about 50 seconds for one balance.
+- **Answers go first** (`turns.py`): without a GPU the voice stops between two steps while an answer is being made (90 seconds
+  at most for one speech), and gives up when the listener has gone.
 - The voice model adds an inaudible watermark to its audio. Leave it in.
 
 ### Files
@@ -169,6 +173,8 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 | `models.py` | Data shared by every part: `Route`, `ReplyKind`, `Reply`, `Session`, `Trace` |
 | `flows.py` | The transfer and bill graph: steps, next question, what a changed detail clears |
 | `scams.py` | Which stories get the scam warning |
+| `names.py` | The bank's own name and its app's, from a private file |
+| `turns.py` | The voice waits while an answer is being made |
 | `clips.py` | Which sentences are played from a recording |
 | `replies.py` | Every fixed Amharic sentence. New ones go here, not in the logic |
 | `amharic.py` | Folds letters that sound the same, stems words, masks numbers for the log |
@@ -183,9 +189,10 @@ are read aloud from clips recorded in `demo/voice/`. `data/questions_eval.json` 
 - **It reads and never writes.** `BankAccounts` has no method that changes an account. Transfers, payments and
   card blocks are recognised and declined.
 - **It does not act on a guess.** Below `ROUTE_CONFIDENCE` it does not act on the route; it tries the documents or asks.
+- **It never offers what is not there.** Nobody stands behind the demo, so `HANDOFF` says so instead of offering to connect.
 - **Balances come only from the bank API**, and answers quote the document. A number that is not in the document
   is rejected.
-- **The audit log holds no balances**, only a hash of the session id, and only masked text. Names are not masked yet.
+- **The audit log holds no balances**, only a hash of the session id, and only masked text (long numbers and PINs, also in words). Names are not masked yet.
 - Tune thresholds on the `dev` sets, never on the `test` sets.
 - **Only for a demo:** choosing a customer instead of logging in. In a real app the customer id must come from the login
   token.

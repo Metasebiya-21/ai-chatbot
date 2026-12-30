@@ -276,3 +276,36 @@ def test_a_customer_who_says_their_name_is_greeted(text, name):
         model = Reads()
         Chat(talker=model, reader=model)(text)
         assert [t for t, _ in model.heard] == [text]
+
+
+def test_two_banks_in_one_message_are_asked_about():
+    talker = Reads(ለአበበ=Reading("transfer", {"recipient": "አበበ", "amount": "150"}), ገንዘቡ=Reading("transfer", {}, unclear=flows.WAY),
+                   ወደ=Reading("transfer", {}, unclear=flows.BANK_ACCOUNT))
+    chat = Chat(talker=talker, reader=talker)
+    chat("ለአበበ 150 ብር ላክ")
+    both = chat("ገንዘቡ በዚሁ ባንክ ወደ ሌላ ባንክ")
+    assert both.text == replies.BOTH_BANKS + replies.WHICH_BANK and "way" not in chat.session.task.details
+    assert chat("ወደ ባንክ ሂሳብ ነው").text == replies.WHICH_BANK
+
+
+@pytest.mark.parametrize("answer", ["አዎ", "ላክ"])
+def test_a_phone_number_does_not_replace_the_bank(answer):
+    talker = Reads(ስልኩ=Reading("transfer", {"phone_said": "0911234567"}, unclear=flows.A_PHONE))
+    chat = Chat(talker=talker, reader=talker)
+    chat.session.task = Task("transfer", {"recipient": "አበበ", "amount": "150", "way": "other", "bank": "ጮራ"}, asked="number")
+    asked = chat("ስልኩ 0911234567")
+    assert asked.text == replies.NOT_AN_ACCOUNT and not asked.card and chat.session.task.details["bank"] == "ጮራ"
+    card = chat(answer)
+    assert card.card.service == replies.SERVICE["phone"] and replies.SERVICE["phone"] in card.text
+
+
+def test_an_unread_number_is_asked_again():
+    talker = Reads(አንድ=Reading("transfer", {}, unclear=flows.NUMBER))
+    chat = Chat(talker=talker, reader=talker)
+    chat.session.task = Task("transfer", {k: v for k, v in FULL.items() if k != "number"}, asked="number")
+    assert replies.NUMBER_UNCLEAR in chat("አንድ መቶ ሁለት ሦስት").text
+
+
+def test_what_it_can_do_is_a_fixed_reply():
+    talker = Reads()
+    assert Chat(talker=talker, reader=talker)("አንተ ማን ነህ?").text == replies.who()

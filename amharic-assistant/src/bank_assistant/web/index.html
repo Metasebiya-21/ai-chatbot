@@ -120,8 +120,8 @@ const serverEngine = {
   async open() { return (await fetch('api/demo')).json(); },
   start: async id => (await post('api/session', {customer_id: id})).session_id,
   ask: (session_id, text) => post('api/ask', {session_id, text, ...Object.fromEntries([...$('testers').querySelectorAll('input')].map(i => [i.name, i.checked]))}),
-  async speech(session_id, reply) {
-    const r = await fetch(`api/speak?${new URLSearchParams({session_id, reply_id: reply.reply_id})}`);
+  async speech(session_id, reply, signal) {
+    const r = await fetch(`api/speak?${new URLSearchParams({session_id, reply_id: reply.reply_id})}`, {signal});
     if (!r.ok) throw Object.assign(new Error('speak'), {status: r.status});
     return r.blob();
   },
@@ -170,11 +170,6 @@ function draw(r) {
     box.append(list);
   }
   if (r.source) box.append(el('p', 'src', `ምንጭ፦ ${r.source.title} · ${r.source.version}`));
-  if (r.kind === 'handoff') {
-    const row = optionRow([]), b = el('button', '', 'ባለሙያ አገናኘኝ'); b.type = 'button';
-    b.onclick = () => { b.disabled = true; $('note').textContent = 'In the real app this opens a chat with bank staff.'; };
-    row.append(b); box.append(row);
-  }
   if (r.options.length) box.append(optionRow(r.options));
   if (voiceOn && r.reply_id) {
     const b = el('button', 'say', 'አዳምጥ'); b.type = 'button'; b.setAttribute('aria-pressed', false);
@@ -193,7 +188,7 @@ let voiceOn = false, starters = null;
 const SILENCE = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
 const player = {
   audio: new Audio(), button: null, turn: 0,
-  stop() { this.turn++; this.audio.pause(); if (this.button) { this.button.textContent = 'አዳምጥ'; this.button.setAttribute('aria-pressed', false); } this.button = null; },
+  stop() { this.turn++; this.asked?.abort(); this.audio.pause(); if (this.button) { this.button.textContent = 'አዳምጥ'; this.button.setAttribute('aria-pressed', false); } this.button = null; },
   // Safari plays sound only from a tap, and making the speech can take a minute. Silence played now keeps the player allowed.
   unlock() { if (!this.audio.src) { this.audio.src = SILENCE; this.audio.play().catch(() => {}); } },
   async toggle(reply, button) {
@@ -201,7 +196,7 @@ const player = {
     this.stop(); this.unlock(); const turn = this.turn; this.button = button;
     button.setAttribute('aria-pressed', true); button.textContent = 'በመዘጋጀት ላይ…';
     try {
-      reply.audio ??= URL.createObjectURL(await engine.speech(session, reply));  // asked for once, then kept
+      reply.audio ??= URL.createObjectURL(await engine.speech(session, reply, (this.asked = new AbortController()).signal));  // asked for once, then kept
       if (turn !== this.turn) return;  // stopped, or another reply was chosen, while it was being made
       this.audio.src = reply.audio; button.textContent = 'አቁም'; this.audio.onended = () => this.stop(); await this.audio.play();
     } catch (e) { if (turn === this.turn) { this.stop(); $('note').textContent = e.name === 'NotAllowedError' ? 'The speech is ready. Tap the button again to hear it.' : 'This reply could not be read aloud.'; } }

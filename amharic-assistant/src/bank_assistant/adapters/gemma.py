@@ -24,8 +24,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from bank_assistant import facts, replies
-from bank_assistant.amharic import fold, tokens
-from bank_assistant.flows import OTHER, OWN, PHONE, WALLET, Reading, Task
+from bank_assistant.amharic import fold, hide, names_secret, said_number, spells_number, tokens
+from bank_assistant.flows import A_PHONE, BANK_ACCOUNT, NUMBER, OTHER, OWN, PHONE, WALLET, WAY, Reading, Task
 from bank_assistant.models import Account, Card, Document, Route, Talked
 from bank_assistant.ports import TalkerUnavailable
 
@@ -59,10 +59,20 @@ LAST: የመቶ ብር ካርድ ሙላልኝ
 {context}LAST: {text}
 """
 # What the code can read without the model.
-WAYS = ((OTHER, re.compile(r"ሌላ\s*ባንክ|ሌላ ባንክ")), (OWN, re.compile(r"በዚሁ|በዚህ ባንክ|እዚሁ|እዚህ ባንክ|ይሄው ባንክ|ይኸው ባንክ|በባንኩ ውስጥ")),
+WAYS = ((OTHER, re.compile(r"ሌላ\s*ባንክ|ሌላ ባንክ")), (OWN, re.compile(r"በዚሁ|(?:ለ|የ|ወደ)ዚሁ ባንክ|ይህ ባንክ|በዚህ ባንክ|እዚሁ|እዚህ ባንክ|ይሄው ባንክ|ይኸው ባንክ|በባንኩ ውስጥ")),
         (PHONE, re.compile(r"በስልክ|ስልክ ቁጥ")), (WALLET, re.compile(r"ዋሌት")))
 FROM = re.compile(r"(?:^|\s)(ከ\S+(?:\s+ሂሳቤ?)?)(?=\s|$)")
-FILLER = re.compile(r"\b(?:በዚሁ|በዚህ|እዚሁ|እዚህ|ባንክ|ሂሳብ|ወደ|ሌላ|በስልክ|ስልክ|ቁጥር|ብር|ነው|ይሁን|አይ|አዎ|እሺ|ላይ|ውስጥ|በባንኩ|ሂሳቤ)\b|[\W\d]+")
+FILLER = re.compile(r"\b(?:በዚሁ|ለዚሁ|የዚሁ|ወደዚሁ|ይህ|በዚህ|እዚሁ|እዚህ|ባንክ|ሂሳብ|ወደ|ሌላ|በስልክ|ስልክ|ቁጥር|ብር|ነው|ይሁን|አይ|አዎ|እሺ|ላይ|ውስጥ|በባንኩ|ሂሳቤ)\b|[\W\d]+")
+
+
+SEND = re.compile(r"(?:^|\s)(?:ላክ|ላኪ|ላኩ)(?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
+# "to X" where X is nobody: myself, this, rent, or "in order to" with a verb.
+_NOBODY = re.compile(r"ራሴ\w*|እኔ|ኔ|ማን|ምን|ሌላ|እሱ|እሷ|እርሱ|እርሷ|እነሱ|ሱ|ሷ|ዚህ\w*|ዚያ\w*|ነገ|ዛሬ|አሁን|ቤት|ኪራይ|ክፍያ|ቁጠባ|ትምህርት|ብድር|ሂሳብ\w*|ሒሳብ\w*|ባንክ|ስልክ|[መማ]\w*[ክልምርስብትንውይድግፍቅዝጥ]")
+
+
+def _named(text: str) -> str | None:
+    """Whom an order names, by its ለ ("to"). Only for when the model took the name for an ordinary word."""
+    return next((w for w in re.findall(r"(?:^|\s)ለ(\w{2,})(?=\s)", text) if not _NOBODY.fullmatch(w)), None)
 
 
 DONT_KNOW = re.compile(r"አላውቅ|አላስታ|የለኝም|ምን")
@@ -163,7 +173,7 @@ class GemmaTalker:
         if not hasattr(talk, "said"):
             talk.said, talk.facts, talk.new = [], [], []
         line = " ".join(text.split())[:200]
-        if len(tokens(line)) < 2 or facts.SECRET.search(line):
+        if len(tokens(line)) < 2 or facts.secret(line):
             return
         talk.said, talk.new = [*talk.said, line][-SAID_KEPT:], [*talk.new, line]
         self._newest = time.monotonic()
@@ -191,7 +201,7 @@ class GemmaTalker:
 
     def talk(self, session_id: str, text: str, accounts: list[Account]) -> Talked:
         # "APP:" is how the bank app itself reports a result, so a customer must not be able to write it.
-        text = re.sub(r"^(?:\s*APP\s*:)+\s*", "", text, flags=re.I)
+        text = hide(re.sub(r"^(?:\s*APP\s*:)+\s*", "", text, flags=re.I)) if names_secret(text) else re.sub(r"^(?:\s*APP\s*:)+\s*", "", text, flags=re.I)
         with self._lock:
             with self._memory:
                 talk = self._talk_of(session_id)
@@ -248,20 +258,48 @@ class GemmaTalker:
         self.complete(facts.request([], ["ሰላም"]), 1, scale=0)
 
     def read(self, text: str, task: Task | None) -> Reading | None:
+        reading = self._details(text, task)
+        return reading and self._checked(reading, text, task)
+
+    def _checked(self, reading: Reading, text: str, task: Task | None) -> Reading:
+        """Where the money goes never changes on a guess: a phone number is no account number, and two banks are asked about."""
+        found, unclear = dict(reading.details), reading.unclear
+        known = task.details.get("way") if task else None
+        if "number" in found and self._chat.account.is_phone(found["number"]):
+            by_phone = "በስልክ" in text
+            way = known if found.get("way") == PHONE and not by_phone and known else found.get("way") or known
+            if way in (OWN, OTHER) and not by_phone:
+                found["phone_said"], unclear = found.pop("number"), A_PHONE
+                if found.get("way") == PHONE:
+                    del found["way"]
+            elif way != WALLET:
+                found["way"] = PHONE
+        if unclear == WAY:
+            for name in ("way", "bank", "wallet", "number", "phone_said"):
+                found.pop(name, None)
+        elif not unclear and "number" not in found and spells_number(text) and (task is None or "number" not in task.details):
+            unclear = NUMBER
+        elif (not unclear and task and task.asked == "way" and not found.keys() & {"way", "number"}
+              and re.search(r"ባንክ|[ሂሒ]ሳብ|አካውንት", text)):
+            unclear = BANK_ACCOUNT
+        return Reading(reading.kind, found, reading.whole, unclear)
+
+    def _details(self, text: str, task: Task | None) -> Reading | None:
         """The details in one message. Code reads numbers, amounts and ways; the model reads names, and only names said."""
         chat, money = self._chat, self._chat.money
         if chat.safe.must_warn(text):
             return None  # possible fraud: the model's own warning answers
         found: dict[str, str] = {}
         asked = task.asked if task else None
-        number, rest, _ = chat.account.find(text, asked == "number")
+        number, rest = said_number(text)
+        if not chat.OWN.fullmatch(number):
+            number, rest, _ = chat.account.find(text, asked == "number")
         if number:
             found["number"] = number
-            if chat.account.is_phone(number):
-                if not (task and task.details.get("way") == WALLET):
-                    found["way"] = PHONE
-            elif chat.OWN.fullmatch(number) and not (task and task.details.get("way")):
+            if chat.OWN.fullmatch(number) and not (task and task.details.get("way")):
                 found["way"] = OWN
+        elif spells_number(rest):
+            rest = hide(rest)  # a number that could not be read is no amount
         rest, halves = _with_halves(rest)
         amounts = [halves] if halves else [n for n, _ in money.amounts(rest)]
         if re.search(r"ተኩል|ግማሽ", rest):
@@ -272,17 +310,24 @@ class GemmaTalker:
             amounts = sorted(self._chat.app_check.spoken_numbers(rest)) or [int(n) for n in re.findall(r"\d+", rest)]
         if amounts and amounts[-1]:
             found["amount"] = str(amounts[-1])  # "not 150, 300": the last one counts
-        if way := next((w for w, words in WAYS if words.search(rest)), None):
-            found["way"] = way
+        ways, unclear = [w for w, words in WAYS if words.search(rest)], None
+        if {OWN, OTHER} <= set(ways):  # "not this bank, another one" says which; "this bank" and "another bank" does not
+            after = [w for w, words in WAYS if words.search(re.split(r"ሳይሆን|አይደለም", rest)[-1])]
+            ways, unclear = (after, None) if len(after) == 1 else ([], WAY)
+        if ways:
+            found["way"] = ways[0]
         left = " ".join(w for w in FILLER.sub(" ", rest).split() if money.same(w) not in money.WORD)
         if task and (source := FROM.search(rest)) and re.search(r"ሂሳቤ|ቁጠባ|ተንቀሳቃሽ", source[1]):
             found["from"] = source[1][1:]
             left = left.replace(source[1].split()[0], "").strip()
         if task and not left:
-            return Reading(task.kind, found, whole=True)
+            return Reading(task.kind, found, whole=True, unclear=unclear)
         if asked in ("bank", "wallet", "bill") and not found and len(left.split()) <= 3 and not DONT_KNOW.search(left):
             return Reading(task.kind, {asked: left}, whole=True)  # the question says what a short answer is
         words = self._read_names(rest, task)
+        to = _named(rest) if not (task and "recipient" in task.details) else None
+        if words["service"] == "other" and not task and to and "amount" in found and SEND.search(rest):
+            words = {"service": "send"}  # a name that is also a word, such as "Hope" or "Peace"
         if words["service"] == "other" and not task:
             return None
         kind = {"send": "transfer", "bill": "bill"}.get(words["service"]) or (task.kind if task else None)
@@ -290,11 +335,17 @@ class GemmaTalker:
             value = words.get(name)
             if value and self._chat.app_check.heard(value, rest) and not money.numbers(value) and money.same(value.split()[0]) not in money.WORD:
                 found[name] = _whole(value, rest)
+        if kind == "transfer" and "recipient" not in found and to and SEND.search(rest):
+            found["recipient"] = to
+        if "bank" in found and not FILLER.sub(" ", found["bank"]).strip():
+            del found["bank"]  # "this bank" is no name
         if "wallet" in found:
             found["way"] = WALLET
+        elif "bank" in found and found.get("way") == OWN and not re.search(r"ሳይሆን|አይደለም", rest):
+            unclear = WAY
         elif "bank" in found:
             found["way"] = OTHER
-        return Reading(kind, found)
+        return Reading(kind, found, unclear=unclear)
 
     def guess(self, text: str) -> tuple[Route | None, float]:
         """One word from plain Gemma. It names a service and never writes the message anew, so it cannot change a name or a number."""
@@ -537,7 +588,7 @@ def _whole(name: str, text: str) -> str:
 
 def _no_numbers(text: str) -> str:
     """Account and phone numbers stay out of what the model remembers. Amounts stay in."""
-    return re.sub(r"\d{8,}|(?:\d{2,4}[ -]){3,}\d{1,4}", "•••", text)
+    return re.sub(r"\d{8,}|(?:\d{2,4}[ -]){3,}\d{1,4}", "•••", hide(text))
 
 
 def _whole_thousands(text: str) -> str:

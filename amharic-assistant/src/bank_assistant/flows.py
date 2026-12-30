@@ -19,6 +19,7 @@ from bank_assistant.models import Card, Reply, ReplyKind
 
 REVIEW = "review"
 OWN, OTHER, PHONE, WALLET = "own", "other", "phone", "wallet"
+WAY, BANK_ACCOUNT, NUMBER, A_PHONE = "way", "bank account", "number", "a phone number"
 
 
 @dataclass
@@ -39,6 +40,7 @@ class Reading:
     kind: str | None = None  # transfer, bill, or None when it is neither
     details: dict[str, str] = field(default_factory=dict)
     whole: bool = False
+    unclear: str | None = None  # what was said but must be asked again: WAY, BANK_ACCOUNT, NUMBER or A_PHONE
 
 
 def next_step(task: Task) -> str:
@@ -59,9 +61,20 @@ def update(task: Task, new: dict[str, str]) -> None:
         old.pop("bank", None)
         old.pop("wallet", None)
     old.update(new)
+    if "number" in new or old.get("way") == PHONE:
+        held = old.pop("phone_said", None)
+        if held and old.get("way") == PHONE:
+            old.setdefault("number", held)
 
 
-def reply(task: Task, balance: Decimal | None) -> Reply:
+def ask_again(task: Task, unclear: str | None) -> None:
+    """Two banks in one message: neither is taken, and the one from before does not count either."""
+    if unclear == WAY:
+        for name in ("way", "bank", "wallet", "number", "phone_said"):
+            task.details.pop(name, None)
+
+
+def reply(task: Task, balance: Decimal | None, unclear: str | None = None) -> Reply:
     """Ask for the next detail, or show the finished request."""
     amount = task.details.get("amount")
     before = ""
@@ -72,6 +85,14 @@ def reply(task: Task, balance: Decimal | None) -> Reply:
     task.paused = False
     if step != REVIEW:
         ways = replies.WAYS if step == "way" else ()
+        if step == "way" and unclear in (WAY, BANK_ACCOUNT):
+            return Reply(ReplyKind.CHAT, (replies.BOTH_BANKS if unclear == WAY else "") + replies.WHICH_BANK, options=(*ways[:2], replies.CANCEL))
+        if step == "number" and unclear == A_PHONE:
+            return Reply(ReplyKind.CHAT, replies.NOT_AN_ACCOUNT, options=(replies.WAYS[2], replies.CANCEL))
+        if step == "number" and unclear == NUMBER:
+            return Reply(ReplyKind.CHAT, before + replies.NUMBER_UNCLEAR, options=(replies.CANCEL,))
+        if step == "way" and unclear == NUMBER:
+            before += replies.NUMBER_UNCLEAR + " "
         ask = replies.ASK_PHONE if step == "number" and task.details["way"] in (PHONE, WALLET) else replies.ASK[step]
         return Reply(ReplyKind.CHAT, before + ask, options=(*ways, replies.CANCEL))
     text = replies.REVIEW_BILL if task.kind == "bill" else replies.REVIEW_TRANSFER

@@ -74,8 +74,8 @@ _SECRET = re.compile(r"\+?\d(?:[\s-]?\d){3,}")
 
 
 def mask(text: str) -> str:
-    """Hide PINs, phone and account numbers (any run of four or more digits) before anything is logged."""
-    return _SECRET.sub("••••", text)
+    """Hide PINs, phone and account numbers, in digits (any run of four or more) or in words, before anything is logged."""
+    return _SECRET.sub("••••", hide(text))
 
 
 # English words written in Amharic or Latin letters, as people mix them -> the words the router and the rules know.
@@ -84,6 +84,7 @@ _MIXED = [(re.compile(p, re.I), to) for p, to in (
     (r"(?<!\S)(?:ትራንስፈር|ትራንስፐር|ሴንድ|transfer|send)\s+(?:አድርግ|አርግ)", "አስተላልፍ"),
     (r"(?<!\S)(?:ቼክ|check)\s+(?:አድርግልኝ|አርግልኝ|አድርጊልኝ|አድርጉልኝ|አድርግ|አርግ)", "አሳየኝ"),
     (r"(?<!\S)አካውንቴን\s+(?=አሳየ|አሳይ|ማየት|ልይ)", "ሂሳቤን "),  # the router's data has አካውንቴን mostly in requests to freeze it
+    (r"(?<!\S)(?:አክቲቬት|አክቲቭ|activate)\s+ማድረግ", "ማስጀመር"),
     (r"(?<!\S)(?:ብሎክ|block)\s+(?:አድርግ|አርግ)", "አግድ"),
 )]
 # "ለአበበ" is often written as it is said, "ላበበ". Only known names are taken apart: ላቀው is a name of its own.
@@ -132,3 +133,75 @@ def heard_dont(text: str) -> bool:
         if re.match("ልክ|ስትልልፍ|ክፍል", verb) or last and (verb == "ል" or re.match("ስት|ክፍ", verb)):
             return True
     return False
+
+
+# ---------- secrets and numbers said in words ----------
+
+_ONES = {fold(w): str(n) for n, w in enumerate("ዜሮ አንድ ሁለት ሶስት አራት አምስት ስድስት ሰባት ስምንት ዘጠኝ".split())}
+_TENS = {fold(w): n for w, n in zip("አስር አስራ ሃያ ሰላሳ አርባ ሃምሳ ስልሳ ስድሳ ሰባ ሰማንያ ሰማኒያ ዘጠና".split(), "112345667889")}
+_BIG = {fold(w) for w in "መቶ ሺ ሺህ ሽህ".split()}
+# A PIN, password or code, named with any ending: ፒኔ, የፒኑ. Not ኮፒ ("copy"), which holds the same letters.
+_SECRET_NAME = re.compile(r"(?<!\w)[የበከለ]?ፒ[ንኔኑኗ]|ይለፍ|ማረጋገጫ|ፓስወርድ|[ሚም][ስሥ][ጥጢ]ር\w*\s+(?:ቁጥ[ርሬሩ]|ኮድ)|(?<!\w)(?:pin|otp|password)(?!\w)", re.I)
+
+
+def names_secret(text: str) -> bool:
+    return bool(_SECRET_NAME.search(text))
+
+
+def _said_numbers(text: str) -> list[tuple[int, int, list[str]]]:
+    """Every run of number words, or of short numbers, that stand next to each other: where it is, and its words."""
+    runs: list[tuple[int, int, list[str]]] = []
+    for m in re.finditer(r"\w+", text):
+        word = fold(m[0])
+        word = word if word in _ONES or word in _TENS or word in _BIG or re.fullmatch(r"\d{1,3}", word) else word[:-1] if word[-1:] in "ንምና" else word
+        if not (word in _ONES or word in _TENS or word in _BIG or re.fullmatch(r"\d{1,3}", word)):
+            continue
+        if runs and re.fullmatch(r"[\s፣,.-]+", text[runs[-1][1]:m.start()]):
+            runs[-1] = (runs[-1][0], m.end(), [*runs[-1][2], word])
+        else:
+            runs.append((m.start(), m.end(), [word]))
+    return runs
+
+
+def _digit_by_digit(words: list[str]) -> bool:
+    """A phone or account number rather than an amount: "two three", "three forty" and zero are in no amount."""
+    pairs = zip(words, words[1:])
+    return len(words) >= 5 and ("ዜሮ" in words or any(a in _ONES and (b in _ONES or b in _TENS) or a in _TENS and b in _TENS for a, b in pairs))
+
+
+def said_number(text: str) -> tuple[str, str]:
+    """An account number said as "one thousand, twenty-two, thirty-three ..." -> ("10002233...", the text without it).
+
+    Only this shape, which starts like the bank's own account numbers. With "hundred" in it nobody can be sure, so it gives ""."""
+    for start, end, words in _said_numbers(text):
+        if len(words) < 5 or words[0] != "አንድ" or words[1] not in _BIG or words[1] == "መቶ" or _BIG & set(words[2:]):
+            continue
+        digits, i = "1000", 2
+        while i < len(words):
+            if words[i] in _TENS:
+                one = words[i + 1] if i + 1 < len(words) and words[i + 1] in _ONES and words[i + 1] != "ዜሮ" else None
+                digits += _TENS[words[i]] + (_ONES[one] if one else "0")
+                i += 2 if one else 1
+            else:
+                digits += _ONES.get(words[i], words[i])
+                i += 1
+        return digits, f"{text[:start]} {text[end:]}"
+    return "", text
+
+
+def writes_secret(text: str) -> bool:
+    """A PIN or code said in words, "my PIN is four eight two one". An amount next to the word for it is something else."""
+    return names_secret(text) and any(len(words) >= 3 and not re.match(r"\s*ብር", text[end:]) for _, end, words in _said_numbers(text))
+
+
+def spells_number(text: str) -> bool:
+    return any(_digit_by_digit(words) for _, _, words in _said_numbers(text))
+
+
+def hide(text: str) -> str:
+    """The message without a PIN, a code, or a phone or account number said in words. Amounts stay."""
+    secret = names_secret(text)
+    for start, end, words in reversed(_said_numbers(text)):
+        if secret and len(words) >= 2 or _digit_by_digit(words):
+            text = f"{text[:start]}•••{text[end:]}"
+    return re.sub(r"\d{3,}(?!\d|\s*ብር)", "•••", text) if secret else text

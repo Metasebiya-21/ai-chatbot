@@ -11,7 +11,7 @@ import math
 import re
 from collections import Counter
 
-from bank_assistant.amharic import tokens
+from bank_assistant.amharic import hide, names_secret, tokens
 
 RULES = """You keep a short list of facts about one bank customer. You get the list so far and the customer's new messages in Amharic.
 Write only the changes, one on each line:
@@ -45,9 +45,14 @@ LAST MESSAGES:
 {last}"""
 NEAR = "These earlier messages may help, oldest first. If the customer corrected something later, only the latest one counts:\n{lines}\n\n"
 CHANGE = re.compile(r"^\s*(?:(\d+)\s*=|(\+))\s*(.+?)\s*$")
-SECRET = re.compile(r"ፒን|የይለፍ|የማረጋገጫ|\bPIN\b|\d(?:[\s-]?\d){6,}", re.I)  # never kept, whatever the model writes
+LONG_NUMBER = re.compile(r"\d(?:[\s-]?\d){6,}")
 LAST, NEAREST = 5, 5
 MOST = 80  # facts; the oldest go first
+
+
+def secret(line: str) -> bool:
+    """A PIN, a code, or a phone or account number, in digits or in words: never kept, whatever the model writes."""
+    return bool(LONG_NUMBER.search(line)) or names_secret(line) or hide(line) != line
 
 
 def request(facts: list[str], new: list[str]) -> list[dict[str, str]]:
@@ -60,7 +65,7 @@ def apply(facts: list[str], changes: str) -> list[str]:
     out = list(facts)
     for line in changes.split("\n"):
         m = CHANGE.match(line)
-        if not m or len(m[3]) > 160 or SECRET.search(m[3]):
+        if not m or len(m[3]) > 160 or secret(m[3]):
             continue
         if m[1] and 1 <= int(m[1]) <= len(facts):
             out[int(m[1]) - 1] = m[3]

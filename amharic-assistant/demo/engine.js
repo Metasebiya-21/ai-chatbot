@@ -67,7 +67,21 @@ export function makeAssistant(core) {
     const base = 'የበከለ'.includes(t[0]) ? t.slice(1) : t;
     return [t, base, base.replace(/ን+$/, '')].some(x => x && relatives.has(stem(x)));
   });
-  const secret = text => { const f = fold(text); return /(?<!\d)\d{4,6}(?!\d| ብር)/.test(f) && B.secret_words.some(w => f.includes(w)); };
+  // "My PIN is four eight two one": three number words or more in a row, and no "birr" after them.
+  const NUMBER = new Set('ዜሮ አንድ ሁለት ሶስት አራት አምስት ስድስት ሰባት ስምንት ዘጠኝ አስር አስራ ሃያ ሰላሳ አርባ ሃምሳ ስልሳ ስድሳ ሰባ ሰማንያ ሰማኒያ ዘጠና መቶ ሺ ሺህ ሽህ'.split(' ').map(fold));
+  const isNumber = w => { const f = fold(w), short = x => /^\d{1,3}$/.test(x); return NUMBER.has(f) || short(f) || (/[ንምና]$/.test(f) && (NUMBER.has(f.slice(0, -1)) || short(f.slice(0, -1)))); };
+  const saidSecret = text => {
+    if (!/(?<![\p{L}\p{N}_])[የበከለ]?ፒ[ንኔኑኗ]|ይለፍ|ማረጋገጫ|ፓስወርድ|[ሚም][ስሥ][ጥጢ]ር[\p{L}\p{N}_]*\s+(?:ቁጥ[ርሬሩ]|ኮድ)|(?<![\p{L}\p{N}_])(?:pin|otp|password)(?![\p{L}\p{N}_])/iu.test(text)) return false;
+    let count = 0, end = -1;
+    const enough = () => count >= 3 && !/^\s*ብር/.test(text.slice(end));
+    for (const m of text.matchAll(/[\p{L}\p{N}_]+/gu)) {
+      if (!isNumber(m[0])) continue;
+      if (!(count && /^[\s፣,.-]+$/.test(text.slice(end, m.index)))) { if (enough()) return true; count = 0; }
+      count++; end = m.index + m[0].length;
+    }
+    return enough();
+  };
+  const secret = text => { const f = fold(text); return saidSecret(text) || (/(?<!\d)\d{4,6}(?!\d| ብር)/.test(f) && B.secret_words.some(w => f.includes(w))); };
   const money = a => { const [i, d] = a.available.split('.'); return `${i.replace(/\B(?=(\d{3})+$)/g, ',')}.${d} ${a.currency === 'ETB' ? 'ብር' : a.currency}`; };
   const masked = a => '•••• ' + a.number.slice(-4);
 
@@ -135,7 +149,7 @@ export function makeAssistant(core) {
     open: customer => ({customer, last: null, offered: [], misses: 0}),
     handle(s, text) {
       const trace = []; let r = decide(s, text.trim(), trace);
-      if (r.kind === 'unsure') { if (++s.misses >= L.MISSES_BEFORE_HANDOFF) r = reply('handoff', R.HANDOFF, {options: r.options}); }
+      if (r.kind === 'unsure') { if (++s.misses >= L.MISSES_BEFORE_HANDOFF && !s.offered.length) r = reply('handoff', R.HANDOFF, {options: r.options}); }
       else if (r.kind !== 'unavailable') s.misses = 0;
       return {...r, source: r.source && {title: r.source.title, version: r.source.version}, trace};
     },

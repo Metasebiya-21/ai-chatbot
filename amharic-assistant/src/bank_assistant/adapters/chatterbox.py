@@ -17,7 +17,7 @@ import sys
 import threading
 from pathlib import Path
 
-from bank_assistant import gemination
+from bank_assistant import gemination, turns
 from bank_assistant.clips import GAP, RATE, sentences
 
 TOKEN = 960  # samples in one speech token, 40 ms
@@ -48,6 +48,9 @@ class ChatterboxVoice:
         self._vocode = s3gen.inference
         s3gen.inference = self._remember_tokens
         self._sample = self._tts.model.t3.inference
+        if not torch.cuda.is_available():  # on one processor the answers go first (turns.py)
+            for steps in (self._tts.model.t3.tfmr, s3gen.flow.decoder.estimator):
+                steps.register_forward_pre_hook(turns.give_way)
         self._tts.model.t3.inference = self._sample_within_limit
 
     def _sample_within_limit(self, **kwargs):

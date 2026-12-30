@@ -13,7 +13,8 @@ import re
 import time
 
 from bank_assistant import balances, flows, memory, replies, scams
-from bank_assistant.amharic import fold, heard_dont, mask, tokens, usual_words
+from bank_assistant.amharic import fold, heard_dont, hide, mask, names_secret, tokens, usual_words
+from bank_assistant.names import Names
 from bank_assistant.models import Document, Hit, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import (Adviser, AnswerWriter, AuditLog, BankAccounts, BankUnavailable, DocumentGrader, Retriever,
                                   Reader, Router, Talker, TalkerUnavailable)
@@ -57,6 +58,8 @@ BARE_YES = re.compile(r"(?:(?:አዎ|አዎን|እሺ|ኦኬ|በቃ|ላክ|ላ�
 NEW_ORDER = re.compile(r"(?=.*\d)(?!.*(?:ካርድ|ኤርታይም|የአየር ሰዓት|ለራሴ|ለኔ|ለእኔ))(?=.*(?:^|\s)[ለየ]\S+\s).*(?:^|\s)(?:ላክ|ላኪ|ላኩ|አስተላልፍ|አስተላልፊ|ክፈል|ክፈይ|ክፈሉ)(?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
 # "My uncle asked me to lend him money", "I can't pay the loan this month": a worry about money, not a request to the bank.
 WORRY = re.compile(r"(?:^|\s)(?:አበ|አላበ|ላበ|ያበ|ተበ|ልበ|ይበ|አልበ|እበ|ብናበ|ስለተበ)[ደድ][ረርሩራሪሬሮ]|(?:መክፈል|መመለስ|መቆጠብ)\S*\s+(?:አልች|አልቻ|አቃተ|አቅቶ|ከበደ|ከብዶ)")
+# "Who are you?", "are you a person?", "what can you do?"
+WHO = re.compile(r"(?:^|\s)(?:ማን|ምንድን|ምን|ሰው|ሮቦት|ማሽን)\s?(?:ነህ|ነሽ|ነዎት|ናችሁ)(?:\W|$)|ምን (?:ማድረግ|መ[ስሥ]ራት|ልትረዳኝ|ልትረጂኝ|ሊረዱኝ) (?:ትችላለህ|ትችያለሽ|ይችላሉ|ትችላላችሁ)|ምን ት[ሰሠ]ራለህ|የ(?:ትኛው|ማን) ባንክ (?:ነ|ረዳት)|ስም[ህሽዎ]ን? ማን|መተግበሪያው(?:ን)? (?:ስም|ምንድን ነው|ምን ይባላል)")
 ACCOUNT = re.compile(r"ቀሪ|[ሂሒ]ሳቤ|አካውንቴ|ስንት|ምን ያህል|አሳየኝ|አሳይኝ|ንገረኝ|ንገሪኝ")
 # "Top up 50 birr of airtime": the chat model or its own code makes the card, and the transfer graph has nothing to read.
 AIRTIME = re.compile(r"(?=.*(?:ካርድ|የአየር ሰዓት|ኤርታይም)).*(?:^|\s)ሙ[ላይ](?:ልኝ|ልን|ለት|ላት)?(?:\W|$)")
@@ -76,13 +79,16 @@ class Assistant:
         self._bank, self._audit, self._talker, self._adviser = bank, audit, talker, adviser
         self._grader, self._reader = grader, reader
         self.grader = grader
+        self.names: Names | None = None  # what the bank and its app are called
+        self.who = replies.who()
         self.start = replies.START  # requests to tap; a document set can bring its own
         # Fixed help for a lost card, so a customer in a hurry is not just told "not yet".
         self.lost_card: Document | None = None
 
     def handle(self, session: Session, text: str) -> Reply:
         start, trace = time.perf_counter(), Trace()
-        text = usual_words(text.strip()) if self._reader else text.strip()
+        text = self.names.usual(text.strip()) if self.names else text.strip()
+        text = usual_words(text) if self._reader else text
         if self._talker and self._talker.urgent(text):
             reply = self._talk(session, text, Reply(ReplyKind.HANDOFF, replies.HANDOFF), trace)
         else:
@@ -99,7 +105,7 @@ class Assistant:
             STOP.search(text)) and not (session.task or session.open_request)  # the chat model cancels in its own words
         if reply.kind is ReplyKind.UNSURE:
             session.misses += 1
-            if session.misses >= MISSES_BEFORE_HANDOFF:
+            if session.misses >= MISSES_BEFORE_HANDOFF and not session.offered:  # titles to tap are better than "ask someone"
                 reply = Reply(ReplyKind.HANDOFF, replies.HANDOFF, options=reply.options)
         elif reply.kind is not ReplyKind.UNAVAILABLE:
             session.misses = 0
@@ -117,14 +123,14 @@ class Assistant:
 
     def _meant(self, session: Session, text: str, trace: Trace) -> str:
         """What a follow-up such as "and the fee?" means in this conversation. Bank facts still come from the documents."""
-        if not self._talker or not session.turns or len(text) > MAX_CHARS or balances.writes_secret(text):
+        if not self._talker or not session.turns or len(text) > MAX_CHARS or names_secret(text) or balances.writes_secret(text):
             return text
-        if session.task and not session.task.paused or session.open_request or text == replies.RESUME.say:
+        if session.task and not session.task.paused or session.open_request or text in {o.say for o in (replies.RESUME, *replies.WAYS)}:
             return text  # the open question already says what the answer is about
         words = tokens(text)
         if not words or self._points_back(session, text) in (memory.SAID, memory.OWN_LIFE, memory.NEW_WORD) or not (len(words) <= 4 or REFERS.search(text)):
             return text
-        if self._reader and (MY_NAME.fullmatch(text) or AIRTIME.search(text)):
+        if self._reader and (MY_NAME.fullmatch(text) or AIRTIME.search(text) or WHO.search(text)):
             return text
         if any(fold(d.title) == fold(text) for d in session.offered) or self._grader and self._grader.named(text):
             return text
@@ -152,7 +158,7 @@ class Assistant:
     def _recall(self, session: Session, text: str, trace: Trace,
                 ways: tuple[str, ...] = (memory.SAID, memory.OWN_LIFE, memory.NEW_WORD)) -> Reply | None:
         way = self._points_back(session, text)
-        if way not in ways or len(text) > MAX_CHARS or balances.writes_secret(text):
+        if way not in ways or len(text) > MAX_CHARS or names_secret(text):
             return None
         with trace.step("memory") as d:
             try:
@@ -347,6 +353,9 @@ class Assistant:
         if tapped:
             session.last_route = Route.QUESTION
             return self._answer(text, tapped, trace)
+        if self._talker and WHO.search(text) and len(tokens(text)) <= 6:  # the model said that it can open an account
+            session.last_route = None
+            return Reply(ReplyKind.CHAT, self.who, options=self.start)
 
         if self._grader and (named := self._grader.named(text)):
             session.last_route = Route.QUESTION
@@ -477,8 +486,8 @@ class Assistant:
         reading = flows.Reading("transfer", whole=True) if bare else self._read(text, None, trace)
         if reading is None or reading.kind is None:
             return None
-        session.task = flows.Task(reading.kind, said=[text])
-        return self._step(session, reading.details, trace)
+        session.task = flows.Task(reading.kind, said=[hide(text)])
+        return self._step(session, reading.details, trace, unclear=reading.unclear)
 
     def _continue_task(self, session: Session, text: str, trace: Trace) -> Reply | None:
         """The open task sees a message before the router does. None: the message is about something else."""
@@ -497,6 +506,8 @@ class Assistant:
         sure = routing.confidence >= ROUTE_CONFIDENCE
         if NEW_REQUEST.search(text) or DONE.search(text) or sure and routing.route in (Route.CARD, Route.HUMAN):
             return None
+        if "phone_said" in task.details and task.asked == "number" and YES.fullmatch(text.strip(" ።.!")):
+            return self._step(session, {"way": flows.PHONE}, trace)  # "or shall I send it by phone number?"
         reading = self._read(text, task, trace)
         if reading is None:
             return None
@@ -504,11 +515,11 @@ class Assistant:
                 reading.kind != task.kind or task.details.get("recipient", reading.details.get("recipient")) != reading.details.get("recipient")
                 or "bill" in reading.details and "bill" in task.details):
             session.task = flows.Task(reading.kind, said=[text])  # "send Sara 200" in the middle of another one
-            return self._step(session, reading.details, trace)
-        if task.paused and not reading.details:
+            return self._step(session, reading.details, trace, unclear=reading.unclear)
+        if task.paused and not reading.details and not reading.unclear:
             return None
-        task.said = [*task.said, text][-4:]
-        return self._step(session, reading.details, trace, caught=bool(reading.details))
+        task.said = [*task.said, hide(text)][-4:]
+        return self._step(session, reading.details, trace, bool(reading.details or reading.unclear), reading.unclear)
 
     def _read(self, text: str, task: flows.Task | None, trace: Trace) -> flows.Reading | None:
         with trace.step("read") as d:
@@ -520,8 +531,11 @@ class Assistant:
             d["found"] = sorted(reading.details) if reading else "not for the graph"  # names of details, not their values
         return reading
 
-    def _step(self, session: Session, details: dict[str, str], trace: Trace, caught: bool = True) -> Reply:
+    def _step(self, session: Session, details: dict[str, str], trace: Trace, caught: bool = True,
+              unclear: str | None = None) -> Reply:
         task = session.task
+        way = task.details.get("way")
+        flows.ask_again(task, unclear)
         flows.update(task, details)
         try:
             held = self._bank.accounts(session.customer_id)
@@ -529,8 +543,12 @@ class Assistant:
         except BankUnavailable:
             balance = None
         with trace.step("task", kind=task.kind) as d:
-            reply = flows.reply(task, balance)
+            reply = flows.reply(task, balance, unclear)
             d["known"], d["asked"] = sorted(task.details), task.asked
+            if unclear:
+                d["unclear"] = unclear
+        if way and (now := task.details.get("way")) and now != way:  # never changed without saying so
+            reply.text = f"እሺ፣ {replies.SERVICE[now]}። {reply.text}"
         session.last_route = None
         if not caught:
             reply.text = f"{replies.NOT_CAUGHT} {reply.text}"

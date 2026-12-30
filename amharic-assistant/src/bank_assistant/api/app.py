@@ -8,6 +8,7 @@ with ASSISTANT_VOICE_BASE_DIR to downloaded Chatterbox models to read replies al
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib.util
 import os
@@ -30,7 +31,8 @@ from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.assistant import MAX_CHARS, Assistant
 from bank_assistant.build import build_assistant
 from bank_assistant.models import Session, Transcript
-from bank_assistant import clips, gemination, replies, spoken
+from bank_assistant.names import Names
+from bank_assistant import clips, gemination, replies, spoken, turns
 from bank_assistant.ports import SpeechToText, TextToSpeech
 from bank_assistant.wire import to_json
 
@@ -251,7 +253,8 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
         session = sessions.get(body.session_id)
         session.grade_documents, session.grade_advice = body.grade_documents, body.grade_advice
         session.check_answer = body.check_answer
-        reply = assistant.handle(session, body.text)
+        with turns.answering():
+            reply = assistant.handle(session, body.text)
         reply_id = secrets.token_urlsafe(8)
         session.spoken[reply_id] = (spoken.reply(reply), bool(reply.accounts))
         while len(session.spoken) > REPLIES_KEPT:
@@ -260,14 +263,17 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
 
     # Takes a reply's id, not text, so nobody can make the bank's voice say something else.
     @app.get("/api/speak")
-    def speak(session_id: str, reply_id: str) -> Response:
+    async def speak(request: Request, session_id: str, reply_id: str) -> Response:
         found = sessions.get(session_id).spoken.get(reply_id)
         if found is None:
             raise HTTPException(404, "no such reply")
         if voice is None:
             raise HTTPException(503, "no voice model is loaded")
         said, private = found
-        wav = shared_audio.get(said) or voice.speak(said)
+        if (wav := shared_audio.get(said)) is None:
+            wav = await _speak(voice, said, request.is_disconnected)
+        if wav is None:
+            return Response(status_code=499)  # stopped, or a new question was asked, so nobody waits for it
         if not private and len(shared_audio) < SHARED_AUDIO_KEPT:
             shared_audio[said] = wav  # the same answer for every customer, so make it once
         return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
@@ -284,12 +290,30 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
             if len(wav) > MAX_WAV_BYTES:
                 raise HTTPException(413, "recording too long")
         try:
-            heard = await run_in_threadpool(speech.transcribe, bytes(wav))  # the audio is never stored
+            with turns.answering():
+                heard = await run_in_threadpool(speech.transcribe, bytes(wav))  # the audio is never stored
         except (ValueError, RuntimeError) as e:
             raise HTTPException(400, "could not read the recording") from e
         return {"text": heard.text, "confidence": heard.confidence}
 
     return app
+
+
+async def _speak(voice: TextToSpeech, said: str, gone: Callable[[], Any]) -> bytes | None:
+    """The speech, or None once the listener has gone: it must not keep the processor busy for nobody."""
+    speech, start = turns.Speech(), time.monotonic()
+
+    def make() -> bytes | None:
+        with turns.speaking(speech), contextlib.suppress(turns.Stopped):
+            return voice.speak(said)
+
+    making = asyncio.ensure_future(run_in_threadpool(make))
+    while not (await asyncio.wait({making}, timeout=0.5))[0]:
+        if await gone():
+            speech.stop.set()
+    if (took := time.monotonic() - start) > 2:
+        print(f"Voice: {took:.0f} s, of which {speech.waited:.0f} s waiting for answers{', stopped' if speech.stop.is_set() else ''}", flush=True)
+    return making.result()
 
 
 def _nli_from_env():
@@ -322,7 +346,8 @@ def _default_app() -> FastAPI:
                              judge=talker.judge, complete=talker.complete, checks_answer=checks)
             switches = {"documents": grader_a, **switches}
     assistant = build_assistant(data, bank, audit, talker=talker, reader=talker, adviser=adviser, grader=grader,
-                                documents_file=Path(documents) if documents else None)
+                                documents_file=Path(documents) if documents else None,
+                                names=Names.load(Path(names)) if (names := os.getenv("ASSISTANT_NAMES")) else None)
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
                       switches, checks, [m.warm_up for m in (talker, assistant.grader, adviser) if m])
 

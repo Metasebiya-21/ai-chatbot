@@ -12,7 +12,7 @@ from bank_assistant.models import Account, Option, Route
 SHOW_BALANCE = Option("ቀሪ ሂሳብ", "ቀሪ ሂሳቤ ስንት ነው?")
 ASK_FEES = Option("የማስተላለፊያ ክፍያ", "ገንዘብ ለማስተላለፍ ክፍያው ስንት ነው?")
 ASK_HOURS = Option("የሥራ ሰዓት", "ቅርንጫፍ ስንት ሰዓት ይከፈታል?")
-SPECIALIST = Option("ባለሙያ አገናኘኝ", "ከባለሙያ ጋር አገናኘኝ")
+SPECIALIST = Option("የባለሙያ እርዳታ", "ከባለሙያ ጋር አገናኘኝ")
 START = (SHOW_BALANCE, ASK_FEES, ASK_HOURS)
 
 GREETING = "ሰላም! ቀሪ ሂሳብዎን ላሳይዎት ወይም ስለ ባንኩ አገልግሎት ጥያቄዎን ልመልስ እችላለሁ።"
@@ -20,7 +20,12 @@ NOT_UNDERSTOOD = "ይቅርታ፣ ጥያቄዎን በደንብ አልተረዳ�
 NOT_SURE = "ለዚህ እርግጠኛ መልስ አላገኘሁም። ከእነዚህ አንዱን ነው የፈለጉት?"
 NO_ANSWER = "ለዚህ ጥያቄ በባንኩ ሰነዶች ውስጥ መልስ አላገኘሁም። ባለሙያ ሊረዳዎት ይችላል።"
 OFF_TOPIC = "ይቅርታ፣ በዚህ ልረዳዎት አልችልም። ቀሪ ሂሳብዎን ላሳይዎት ወይም ስለ ባንኩ አገልግሎት ልመልስ እችላለሁ።"
-HANDOFF = "ከባለሙያ ጋር ላገናኝዎት እችላለሁ። ይህን ውይይት ያያሉ፤ እንደገና ማስረዳት አያስፈልግዎትም።"
+# Nobody stands behind the demo, so it must not offer to connect anyone. Change this when bank staff can take over a chat.
+HANDOFF = "ይህ የሙከራ ማሳያ ስለሆነ ከባለሙያ ጋር ላገናኝዎት አልችልም። እባክዎ በአቅራቢያዎ ወዳለ የባንኩ ቅርንጫፍ ይሂዱ።"
+WHO = "እኔ {bank} ዲጂታል ረዳት ነኝ፣ ሰው አይደለሁም። "
+APP_NAME = "መተግበሪያው {app} ይባላል። "
+WHAT_I_DO = ("ቀሪ ሂሳብዎን ማሳየት፣ ስለ ባንኩ አገልግሎት ጥያቄዎን መመለስ እና የዝውውር ዝርዝር ማዘጋጀት እችላለሁ። "
+             "ሂሳብ መክፈት ወይም ገንዘብ መላክ አልችልም።")
 TOO_LONG = "መልእክቱ በጣም ረጅም ነው። እባክዎ በአጭሩ ይጠይቁ።"
 NO_ACCOUNT_DATA = "አሁን ከባንኩ ሲስተም ሂሳብዎን ማግኘት አልቻልኩም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።"
 NO_ACCOUNTS = "በስምዎ የተከፈተ ሂሳብ አላገኘሁም።"
@@ -73,6 +78,10 @@ ASK = {
     "number": "እባክዎ የተቀባዩን የሂሳብ ቁጥር ይንገሩኝ።",
     "bill": "የምን ክፍያ ነው? ለምሳሌ የመብራት፣ የውሃ ወይም የኢንተርኔት።",
 }
+WHICH_BANK = "በዚሁ ባንክ ሂሳብ ነው ወይስ ወደ ሌላ ባንክ?"
+BOTH_BANKS = "ሁለቱንም ሰማሁ። "
+NOT_AN_ACCOUNT = "ይህ ስልክ ቁጥር ይመስላል። እባክዎ የተቀባዩን የሂሳብ ቁጥር ይንገሩኝ፣ ወይም በስልክ ቁጥር ልላክ?"
+NUMBER_UNCLEAR = "ቁጥሩን በደንብ አልሰማሁትም። እባክዎ ቁጥሮቹን አንድ በአንድ ይንገሩኝ።"
 ASK_PHONE = "እባክዎ የተቀባዩን ስልክ ቁጥር ይንገሩኝ።"
 WAYS = (Option("በዚሁ ባንክ", "በዚሁ ባንክ"), Option("ወደ ሌላ ባንክ", "ወደ ሌላ ባንክ"), Option("በስልክ ቁጥር", "በስልክ ቁጥር"))
 NOT_ENOUGH = "በሂሳብዎ ያለው ገንዘብ ለዚህ አይበቃም።"
@@ -92,3 +101,8 @@ NOT_TOLD = "ይህን አልነገሩኝም።"
 BALANCE_SHOWN = "ቀሪ ሂሳብ በመተግበሪያው ታይቷል።"  # what is remembered of a balance: that it was shown
 RESUME = Option("የጀመርኩትን ቀጥል", "የጀመርኩትን ቀጥል")
 NOT_CAUGHT = "ይቅርታ፣ አልያዝኩትም።"
+
+
+def who(bank: str = "የባንኩ", app: str = "") -> str:
+    """"Who are you?" With the bank's own names, if there is a file with them (names.py)."""
+    return WHO.format(bank=bank if bank.startswith("የ") else f"የ{bank}") + (APP_NAME.format(app=app) if app else "") + WHAT_I_DO
