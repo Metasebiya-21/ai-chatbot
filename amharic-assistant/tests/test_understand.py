@@ -265,21 +265,22 @@ def test_a_message_that_gives_the_request_nothing_is_read_again_without_it():
     assert reply.kind is K.ANSWER and chat.session.task.asked == "way" and "[open" not in chat.model.asked[-1][-1]["content"]
 
 
-def test_the_pages_are_loaded_again_before_much_text_is_cut():
+def test_every_new_chat_loads_the_pages_again():
     model = Model(*["talk\nሰላም"] * 5)
     model.loaded = []
     model.slot = lambda slot, action, name, at_least=1: model.loaded.append(action) or True
     mind = Mind(model, [PAGE], None, "{pages}", 0)
     mind._kept = "copy.bin"
     mind.understand([], "ሰላም")
-    long = [{"role": "user", "content": "ሰላም"}, {"role": "assistant", "content": "talk\nሰላም"}]
-    mind.understand(long, "ሀ" * 600)
-    mind.understand([*long, {"role": "user", "content": "ሀ" * 600}, {"role": "assistant", "content": "talk\nሰላም"}], "እሺ")
-    assert not model.loaded  # the chat only grew
-    mind.understand([], "ሰላም")
     assert model.loaded == ["restore"]
+    chat = [{"role": "user", "content": "ሰላም"}, {"role": "assistant", "content": "talk\nሰላም"}]
+    mind.understand(chat, "ሀ" * 600)
+    mind.understand([*chat, {"role": "user", "content": "ሀ" * 600}, {"role": "assistant", "content": "talk\nሰላም"}], "እሺ")
+    assert model.loaded == ["restore"]  # the chat only grew
+    mind.understand(chat, "እሺ")
+    assert model.loaded == ["restore"] * 2  # cut back far
     mind.understand([], "ሰላም")
-    assert model.loaded == ["restore"]
+    assert model.loaded == ["restore"] * 3
 
 
 def test_a_yes_that_the_model_heard_as_wrong_is_asked_again():

@@ -39,8 +39,9 @@ words ::= [^|\n?] [^|\n?]{0,39}
 number ::= [0-9]{1,3}
 '''
 LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in one step, because the rest is then read again
-# A copy loaded from the disk can only be cut back by about 512 word pieces (the model's sliding window). Cutting more, as a new chat after
-# a long one does, makes llama-server read all pages again (100 s and more on 4 CPU cores). Loading the copy again takes about 2 s.
+# Some layers see only the last 512 word pieces, and llama-server writes new text over what is older, also with --swa-full. A new chat needs
+# the end of the pages again: then a part is missing without a warning, or all pages are read again (100 s and more on 4 CPU cores).
+# Loading the saved copy takes 0.1 s, so every new chat does that, and a chat that is cut back by more than this.
 CUT = 400
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
 
@@ -81,7 +82,7 @@ class Mind(Oracle):
         """chat: earlier turns as this class wrote and read them. Raises like the chat model when that is down."""
         messages = [*chat, {"role": "user", "content": text}]
         same = next((i for i, (a, b) in enumerate(zip(self._held, messages)) if a != b), min(len(self._held), len(messages)))
-        if self._kept and sum(len(m["content"]) for m in self._held[same:]) * PIECES > CUT:
+        if self._kept and (not same or sum(len(m["content"]) for m in self._held[same:]) * PIECES > CUT):
             self._model.slot(SLOT, "restore", self._kept, READ)
         self._held = messages
         said = self._say(messages)
