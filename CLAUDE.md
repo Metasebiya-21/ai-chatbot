@@ -130,7 +130,8 @@ A question that one page clearly answers (`_one_page`: both searches agree and t
 It names the pages it used. When an explanation leaves out a number of its one page, a fixed sentence points to that page. A reply is shown only if every number in it is in those pages and grader B's question says that nothing was
 added; otherwise the page itself is quoted, or titles are offered. An exact title is still quoted at once, and "I am not sure" is the last
 resort. The documents (about 10,000 tokens for 108 pages) stay in llama-server's slot 1, which nothing else may use: call the model through
-`complete(..., slot=0)`. They are read once, about 2 minutes on 4 CPU cores, and kept in `private/kept/` for the next start. A changed
+`complete(..., slot=0)`. They are read once, about 2 minutes on 4 CPU cores, and kept in `private/kept/` for the next start.
+The slot is loaded from that copy again (0.1 s) whenever another chat takes over: after a long chat llama-server has written over the end of the documents for some layers, and the next chat waited 80 seconds or more. A changed
 document or instruction means reading them again. A reply takes about 8 to 20 seconds without a GPU, nearly all of it writing.
 
 `_with_talker` runs after the rules. The model only replies to greetings, other services such as airtime, and messages the

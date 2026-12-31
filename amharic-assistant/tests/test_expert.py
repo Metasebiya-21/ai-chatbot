@@ -102,6 +102,20 @@ def test_an_empty_copy_is_kept_again(monkeypatch):
     assert [a for a, _ in model.slots] == ["restore", "save", "save"]
 
 
+def test_another_chat_starts_from_the_kept_copy_and_the_same_chat_goes_on():
+    model = Model(["x", "x", "[1]\nአንድ።", "[1]\nሁለት።", "[1]\nሦስት።"])
+    oracle = Oracle(model, [CARD])
+    oracle.warm_up()
+    model.slots.clear()
+    oracle.explain("a", "ካርድ")
+    model.chat = [{"role": "user", "content": "ካርድ"}, {"role": "assistant", "content": "አንድ።"}]
+    oracle.explain("a", "እና?")
+    assert len(model.slots) == 1  # only when the first chat began
+    model.chat = []
+    oracle.explain("b", "ካርድ")
+    assert [a for a, _ in model.slots] == ["restore", "restore"]
+
+
 @pytest.mark.parametrize("said, numbers, reply", [
     ("[1, 2]\nሰላም።", [1, 2], "ሰላም።"), ("ሰላም።", [], "ሰላም።"), ("[0] **ሰላም** [3]", [0], "ሰላም")])
 def test_the_line_with_pages_is_never_shown(said, numbers, reply):
