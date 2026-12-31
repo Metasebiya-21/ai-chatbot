@@ -32,6 +32,7 @@ TAPPED = {o.say: way for o, way in zip(replies.WAYS, (flows.OWN, flows.OTHER, fl
 FAILED = (OSError, RuntimeError, KeyError, ValueError)
 # "not", "wrong", "but", "wait": no yes to money when one of these is in it.
 AGAINST = re.compile(r"(?:^|\s)(?:አይ|አይደለም|ግን|ቆይ|ቆዪ|ቆዩ|ገና|በኋላ|ብቻ)(?=\W|$)|ስህተት|ተሳስ|ሳይሆን|አይደለ|አልፈልግ|ይቅር|ከሆነ|[?？]|ወይ(?=\W|$)|ወይስ")
+OPEN = re.compile(r"^\[open:.*?\] ")
 NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
 
@@ -174,15 +175,32 @@ class Understanding:
                 d["result"] = "unavailable"
                 return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
             d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
+        if meant.want in KINDS and session.task and not self._answers(session, text, meant):
+            # Nothing in it for the open request, which then only stands in the way: the same words once more, as if nothing were open.
+            with trace.step("understand") as d:
+                try:
+                    other = self.mind.understand(session.chat, session.notes.shown(text) + re.sub(OPEN, "", before))
+                    meant = meant if other.want in (*KINDS, "yes", "no") else other
+                except FAILED:
+                    pass
+                d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
         was_closed, session.closed = session.closed, False
         for key, value in meant.facts:
-            said = re.sub(r"^\[open:.*?\] ", "", before)
+            said = re.sub(OPEN, "", before)
             if value == "?" or self._true(value, said):
                 session.notes.put(key, value, said)
         reply = self._act(session, text, meant, trace, was_closed)
         if session.task and meant.want in ("talk", "ask", "again", "balance", "advice", "person", "block"):
             reply.options = (*reply.options, replies.RESUME)
         return self._said(session, before, meant.line, reply)
+
+    def _answers(self, session: Session, text: str, meant: Meant) -> bool:
+        """Does this message bring the open request any further?"""
+        task, kind = session.task, KINDS[meant.want]
+        if task.kind != kind or task.asked == "check" and self._agrees(text) or meant.details.get("number") == "before" and session.numbers:
+            return True
+        reading, gone = self._details(session, text, meant.details, task, kind)
+        return bool(gone or reading.unclear or any(task.details.get(k) != v for k, v in reading.details.items()))
 
     def _act(self, session: Session, text: str, meant: Meant, trace: Trace, was_closed: bool) -> Reply:
         want, task = meant.want, session.task
@@ -310,9 +328,8 @@ class Understanding:
     def _details(self, session: Session, text: str, said: dict[str, str], task, kind: str) -> tuple[flows.Reading, list[str]]:
         """Every detail the model names must be in the customer's own words. Amounts and numbers are read by code."""
         found, unclear = {}, None
-        gone = [{"to": "recipient"}.get(k, k) for k, v in said.items() if v == "?"]
-        said = {k: v for k, v in said.items() if v != "?"}
-        # The model likes to fill in every line, so "?" mostly means "not said". It counts for what we just asked or read back.
+        gone = [{"to": "recipient"}.get(said["wrong"], said["wrong"])] if "wrong" in said else []
+        # "Wrong" or "I do not know it" counts only for what we just asked or read back.
         now = {task.asked} | ({"number"} if task.asked == "check" else set(task.details) if task.asked == flows.REVIEW else set()) if task else set()
         gone = [g for g in gone if g in now]
         told = fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))
@@ -332,8 +349,8 @@ class Understanding:
             for name in ("bank", "wallet"):
                 if name in said and self._heard(said[name], told):
                     found[name] = self._base.banks.usual(said[name]) if self._base.banks else said[name]
-            # The way decides where the money goes: only from words that say it, or as the answer to our question.
-            if (way := WAYS.get(said.get("way", ""))) and (asked == "way" or any(w == way and words.search(text) for w, words in WAYS_SAID)):
+            # The way decides where the money goes: only from words that say it. Anything else is asked again.
+            if (way := WAYS.get(said.get("way", ""))) and any(w == way and words.search(text) for w, words in WAYS_SAID):
                 found["way"] = way
                 held = (task.details if task else {}).get("number")
                 if way == flows.PHONE and held and not number and not self.talker.is_phone(held):

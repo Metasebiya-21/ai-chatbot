@@ -20,19 +20,21 @@ from bank_assistant.search import Bm25Retriever
 
 WANTS = ("talk", "ask", "advice", "balance", "send", "bill", "airtime", "block", "cancel", "yes", "no", "person", "again")
 SPEAKS = ("talk", "ask", "again")  # the model writes the reply; for everything else code does
-GRAMMAR = r'''root ::= speaks | acts
+# The line break after an act matters: without it a model that wants to end the line can only add one more detail, and makes them up.
+GRAMMAR = r'''root ::= speaks | acts "\n"?
 speaks ::= ("again" | ("talk" | "ask | pages: " number (", " number){0,4}) fact{0,3}) "\n" [^\n|]+
-acts ::= "advice" fact{0,3} | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" to? amount? way? bank? wallet? given? | "bill" bill? amount? | "airtime" to? amount? given?
+acts ::= "advice" fact{0,3} | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" to? amount? way? bank? wallet? given? wrong? | "bill" bill? amount? wrong? | "airtime" to? amount? given? wrong?
 fact ::= " | fact: " [^|\n=]{1,30} " = " [^|\n=]{1,60}
 account ::= " | account: " ("savings" | "current" | "child")
 minus ::= " | minus: " words
-to ::= " | to: " (words | "?")
-amount ::= " | amount: " (words | "?")
-way ::= " | way: " ("this bank" | "other bank" | "phone" | "wallet" | "?")
-bank ::= " | bank: " (words | "?")
-wallet ::= " | wallet: " (words | "?")
-given ::= " | number: " ("given" | "before" | "?")
-bill ::= " | bill: " (words | "?")
+to ::= " | to: " words
+amount ::= " | amount: " words
+way ::= " | way: " ("this bank" | "other bank" | "phone" | "wallet")
+bank ::= " | bank: " words
+wallet ::= " | wallet: " words
+given ::= " | number: " ("given" | "before")
+bill ::= " | bill: " words
+wrong ::= " | wrong: " ("to" | "amount" | "way" | "bank" | "wallet" | "number" | "bill")
 words ::= [^|\n?] [^|\n?]{0,39}
 number ::= [0-9]{1,3}
 '''

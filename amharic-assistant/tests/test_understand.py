@@ -101,7 +101,7 @@ def test_a_second_order_starts_anew_and_says_so():
 
 
 def test_a_number_that_is_wrong_is_asked_for_again():
-    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | number: ?")
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | wrong: number")
     chat("ለአበበ 150 ብር በዚሁ ባንክ ላክ")
     chat(NUMBER)
     assert chat("ቁጥሩ ልክ አይደለም").text == replies.NO_NUMBER and "number" not in chat.session.task.details
@@ -214,7 +214,7 @@ def test_a_yes_after_a_cancel_does_not_bring_the_request_back():
 
 
 def test_a_yes_to_the_number_counts_whatever_the_model_calls_it_and_the_card_still_waits():
-    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | number: given", "send | number: given")
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | number: given", "send | number: given", "send | number: given")
     chat("ለአበበ 150 ብር ላክ በዚሁ ባንክ")
     chat.session.task.details.update(number=NUMBER, spelled="yes")
     chat.session.task.asked = "check"
@@ -226,7 +226,7 @@ def test_a_yes_to_the_number_counts_whatever_the_model_calls_it_and_the_card_sti
 
 
 def test_not_said_is_not_wrong():
-    chat = talk("send | to: ? | amount: ? | way: ? | bank: ? | number: ?", "send | to: አበበ | amount: ? | bank: ?")
+    chat = talk("send", "send | to: አበበ | wrong: bank")
     assert chat("ገንዘብ ማስተላለፍ ፈልጌ ነበር").text == replies.ASK["recipient"]
     assert chat("ለአበበ").text == replies.ASK["amount"]
 
@@ -248,7 +248,18 @@ def test_this_bank_and_another_bank_in_one_message_is_asked():
 
 
 def test_an_account_number_never_becomes_a_phone_number():
-    chat = talk("send | to: አበበ | amount: 150 ብር", "send | way: phone")
+    chat = talk("send | to: አበበ | amount: 150 ብር", "send | way: phone", "send | way: phone")
     chat("ለአበበ 150 ብር ላክ")
     chat.session.task.details["number"] = "100020009988123"
     assert chat("አዎ አትክልት ነው").text == replies.ASK["way"]
+
+
+def test_the_line_may_end_after_an_act():
+    assert 'acts "\\n"?' in GRAMMAR and '"?"' not in GRAMMAR
+
+
+def test_a_message_that_gives_the_request_nothing_is_read_again_without_it():
+    chat = talk("send | to: አበበ | amount: 150 ብር", "send | way: this bank", "ask | pages: 1\nካርዱን በመተግበሪያው ማገድ ይችላሉ።")
+    chat("ለአበበ 150 ብር ላክ")
+    reply = chat("ካርዴን ማገድ ፈልጌ ነበር")
+    assert reply.kind is K.ANSWER and chat.session.task.asked == "way" and "[open" not in chat.model.asked[-1][-1]["content"]
