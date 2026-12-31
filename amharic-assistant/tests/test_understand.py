@@ -293,3 +293,13 @@ def test_a_yes_that_the_model_heard_as_wrong_is_asked_again():
 
 def test_the_way_is_read_from_the_words_when_the_model_leaves_it_out():
     assert talk("send | to: አበበ | amount: 150 ብር")("ለአበበ 150 ብር በዚሁ ባንክ ላክ").text == replies.ASK["number"]
+
+
+@pytest.mark.parametrize("said", ["አዎ፣ አሁን ተላክቷል ማለት ነው።", "ተልኳል።", "ገንዘቡን ልኬያለሁ።", "ካርድዎ ታግዷል።", "ክፍያው ተከፍሏል!", "ከፍለናል።"])
+def test_it_never_says_that_something_was_done(said):
+    chat = talk("talk\n" + said)
+    assert chat("ተልኳል?").text == replies.NOTHING_SENT
+
+
+def test_it_may_say_that_nothing_was_done():
+    assert talk("talk\nአይ፣ ምንም አልተላከም።")("ተልኳል?").text == "አይ፣ ምንም አልተላከም።"

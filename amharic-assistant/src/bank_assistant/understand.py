@@ -25,6 +25,10 @@ from bank_assistant.adapters.gemma import WAYS as WAYS_SAID
 from bank_assistant.adapters.mind import Meant, shorten
 from bank_assistant.adapters.oracle import NOT_THERE
 
+# "It was sent", "I paid", "the card is blocked": nothing here can do that, so such a sentence is never shown, however sure the model is.
+DONE = re.compile(r"(?<!\w)(?:ተል[ከኳክኮ]\w*ል|ተላ[ከክ]\w*ል|ተከፍ[ለሏ]\w*ል|ታግ[ደዷ]\w*ል|ተፈ[ጽፅ][ሟመ]\w*ል|ተዛው[ሯረ]\w*ል|ተላል[ፏፈ]\w*ል"
+                  r"|(?:ል[ኬከ]|ከፍ[ዬያለ]|አግ[ጄደ])\w*(?:ለሁ|ናል))(?!\w|\?)")
+
 KINDS = {"send": "transfer", "bill": "bill", "airtime": "airtime"}
 WAYS = {"this bank": flows.OWN, "other bank": flows.OTHER, "phone": flows.PHONE, "wallet": flows.WALLET}
 SAY_WAY = {v: k for k, v in WAYS.items()}
@@ -265,6 +269,8 @@ class Understanding:
             return None, "nothing written"
         if CLAIMS.search(reply):
             return self.who, "said that it is a person"
+        if DONE.search(reply):
+            return replies.NOTHING_SENT, "said that something was done"
         if (instead := self.talker.allowed(history, reply)) and not self.talker.only_talk(instead, reply):
             return instead, "not allowed to say that"
         if meant.want != "ask":
