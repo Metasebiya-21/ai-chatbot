@@ -511,3 +511,23 @@ def test_both_versions_send_their_requests_to_the_add_ons_own_slot(version, monk
     talker = GemmaTalker(tmp_path)
     assert (brain.model == "its own") is (version == 7) and (version == 6 or brain.written == talker._model)
     assert talker._services() == (["short"] if version == 7 else ["long"])
+
+
+@pytest.mark.parametrize("claim", ["አዎ፣ አሁን ተልኳል።", "ክፍያው ተከፍሏል።", "ካርዱ ታግዷል።", "ገንዘቡን ልኬያለሁ።", "ጥያቄዎ ተፈጽሟል።", "ገንዘቡ ተላልፏል።"])
+def test_the_model_never_says_that_something_was_carried_out(claim):
+    model = StandIn(Talked(claim))
+    reply = Chat(talker=model)("ጤና ይስጥልኝ")
+    assert reply.text == replies.NOTHING_SENT and model.kept[-1][1] == replies.NOTHING_SENT
+
+
+@pytest.mark.parametrize("fine", ["ምንም አልተላከም።", "ገንዘቡ ከተላከ በኋላ ደረሰኝ ያገኛሉ።", "እንዴት ልርዳዎት?", "ብር መላክ ይፈልጋሉ?"])
+def test_other_words_about_sending_are_left_alone(fine):
+    assert Chat(talker=StandIn(Talked(fine)))("ጤና ይስጥልኝ").text == fine
+
+
+def test_a_memory_answer_does_not_claim_it_either():
+    model = StandIn()
+    model.recalls = {"ቅድም ምን ነበር ያልኩህ?": "አዎ፣ ለሳራ ተልኳል።"}
+    chat = Chat(talker=model)
+    chat("ጤና ይስጥልኝ")
+    assert "ተልኳል" not in chat("ቅድም ምን ነበር ያልኩህ?").text

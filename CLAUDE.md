@@ -136,7 +136,7 @@ document or instruction means reading them again. A reply takes about 8 to 20 se
 `_with_talker` runs after the rules. The model only replies to greetings, other services such as airtime, and messages the
 rules could not place. Balances, quoted documents, refusals, lost cards, spending and
 any question that a document is near stay with the rules, because the model made up a bank service when asked about one.
-It can fill in a request as a `Card` to look at; nothing can send it.
+It can fill in a request as a `Card` to look at; nothing can send it. If its words say that something was sent, paid or blocked (`CARRIED_OUT`), the fixed `NOTHING_SENT` is shown instead.
 
 With `ASSISTANT_ADVICE_FILE`, money advice is written from the closest entry, and with `ASSISTANT_DOCUMENTS` the model also
 picks a document from the titles (`_second_look`). That document is quoted only if it is also in the word search's top 3.

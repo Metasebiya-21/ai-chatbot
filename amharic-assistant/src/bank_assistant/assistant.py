@@ -75,6 +75,9 @@ OWN_MONEY = re.compile(r"ቀሪ|[ሂሒ]ሳቤ|አካውንቴ|ባላንስ|ስ�
 LOST = re.compile(r"ጠፋ|ጠፍ|ተሰረ|ሰረቁ|ብሎክ|አግድ|እገድ|አሳግድ")
 STAFF = re.compile(r"ሰው|ባለሙያ|[ሰሠ]ራተኛ|አገናኝ|ደውል|ስልክ")
 MONEY_WORD = re.compile(r"[ሂሒ]ሳብ|አካውንት|ቀሪ|ብር|ባላንስ|ገንዘብ|ስንት")
+# The model says that money was sent or a card blocked. Nothing here can do that, so such a reply is never shown.
+CARRIED_OUT = re.compile(r"(?<!\w)(?:ተልኳል|ተልኮአል|ተልኮልዎ\w*|ተከፍሏል|ተከፍሎአል|ተከፍሎልዎ\w*|ተላልፏል|ተላልፎአል|ተላልፎልዎ\w*|ተዛውሯል|ተሞልቷል|ተሞልቶልዎ\w*|ታግዷል|ታግዶአል|"
+                         r"ተፈ[ጽፅ][ሟማ]ል|ልኬያለሁ|ልኬአለሁ|ልኬልዎ\w*|ከፍያለሁ|ከፍዬአለሁ|ከፍዬልዎ\w*|አስተላልፌ\w*|አግጃለሁ|አግጄ\w*|ሞልቻለሁ|ሞልቼልዎ\w*)(?!\w)")
 CLAIMS = re.compile(r"(?:^|\s)ሰው\s?(?:ነኝ|ነን)")  # the chat model once said this of itself
 # "I want to correct the account number": that detail is asked for again.
 _CORRECT = r"(?=.*(?:ማስተካከ|[ላል]ስተካክ|አስተካክ|መቀየር|ቀይር|ልቀይር|ተሳስ|ተሳሳ|ስህተት|ትክክል አይደለ|ልክ አይደለ))"
@@ -153,6 +156,12 @@ class Assistant:
                 reply = self._explain(session, text, trace) or reply
             if self._talker and not recalled:
                 self._remember(session, text, reply, trace)
+        if (not reply.source and not reply.card and CARRIED_OUT.search(reply.text)
+                and any(s["step"] in ("chat model", "memory", "explain") for s in trace.steps)):
+            with trace.step("check") as d:
+                d["found"] = "the model said that it was carried out"
+            reply = Reply(ReplyKind.CHAT, replies.NOTHING_SENT, options=self.start)
+            self._remember(session, text, Reply(ReplyKind.CHAT, replies.NOTHING_SENT), Trace())  # or it would repeat the claim
         session.explaining = self.expert is not None and reply.text == self.who or any(s["step"] == "explain" and s.get("found") != "nothing" for s in trace.steps)
         session.closed = reply.text in (replies.CANCELLED, replies.CONFIRMED, replies.NOTHING_OPEN) or bool(
             STOP.search(text)) and not (session.task or session.open_request)  # the chat model cancels in its own words
