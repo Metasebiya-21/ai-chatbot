@@ -82,7 +82,7 @@ class Mind(Oracle):
         """chat: earlier turns as this class wrote and read them. Raises like the chat model when that is down."""
         messages = [*chat, {"role": "user", "content": text}]
         same = next((i for i, (a, b) in enumerate(zip(self._held, messages)) if a != b), min(len(self._held), len(messages)))
-        if self._kept and (not same or sum(len(m["content"]) for m in self._held[same:]) * PIECES > CUT):
+        if self._kept and (not chat or not same or sum(len(m["content"]) for m in self._held[same:]) * PIECES > CUT):
             self._model.slot(SLOT, "restore", self._kept, READ)
         self._held = messages
         said = self._say(messages)
