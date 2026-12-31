@@ -39,9 +39,9 @@ words ::= [^|\n?] [^|\n?]{0,39}
 number ::= [0-9]{1,3}
 '''
 LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in one step, because the rest is then read again
-# llama-server reuses the oldest places of its memory for new text, also with --swa-full, and those hold the pages. Then all of them are
-# read again (100 s and more on 4 CPU cores). Loading the saved copy takes about 2 s, so a new chat does that after this much text.
-RELOAD = 3000
+# A copy loaded from the disk can only be cut back by about 512 word pieces (the model's sliding window). Cutting more, as a new chat after
+# a long one does, makes llama-server read all pages again (100 s and more on 4 CPU cores). Loading the copy again takes about 2 s.
+CUT = 400
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
 
 
@@ -62,7 +62,8 @@ class Mind(Oracle):
         pages = "\n".join(f"[{i}] {d.title}፦ {d.text}" for i, d in enumerate(self._pages, 1))
         self._system = prompt.replace("{names}", f" {names.all()}" if names else "").replace("{pages}", pages)
         self._strength = strength
-        self._kept, self._written = "", 0
+        self._kept = ""
+        self._held: list[dict[str, str]] = []  # the chat that stands behind the pages in the slot
         self._closest = Bm25Retriever(self._pages)
 
     def warm_up(self) -> None:
@@ -73,15 +74,18 @@ class Mind(Oracle):
         loaded = self._model.slot(SLOT, "restore", name, READ)
         self._say([{"role": "user", "content": "ሰላም"}], 1)
         if loaded or self._model.slot(SLOT, "save", name, READ):
-            self._kept, self._written = name, 0
+            self._kept = name
         self._check("ሰላም", (), "")
 
     def understand(self, chat: list[dict[str, str]], text: str) -> Meant:
         """chat: earlier turns as this class wrote and read them. Raises like the chat model when that is down."""
-        if not chat and self._kept and self._written > RELOAD and self._model.slot(SLOT, "restore", self._kept, READ):
-            self._written = 0
-        said = self._say([*chat, {"role": "user", "content": text}])
-        self._written += int((len(text) + len(said)) * PIECES)
+        messages = [*chat, {"role": "user", "content": text}]
+        same = next((i for i, (a, b) in enumerate(zip(self._held, messages)) if a != b), min(len(self._held), len(messages)))
+        if self._kept and sum(len(m["content"]) for m in self._held[same:]) * PIECES > CUT:
+            self._model.slot(SLOT, "restore", self._kept, READ)
+        self._held = messages
+        said = self._say(messages)
+        self._held = [*messages, {"role": "assistant", "content": said}]
         return self.read(said)
 
     def number_of(self, page: Document) -> int:

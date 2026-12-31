@@ -159,7 +159,7 @@ mkdir -p "$P/bin"
 # -np 2: the second slot holds the whole knowledge base and nothing else (oracle.py). --slot-save-path: read once, then loaded at each start.
 mkdir -p "$P/kept"
 ls -t "$P/kept" | tail -n +3 | while read -r old; do rm -f "$P/kept/$old"; done  # of earlier versions, 190 MB each
-printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s"\nexec "%s" "$@" --device none --cache-ram 1024 --swa-full -c 18432 -np 2 --kv-unified --slot-save-path "%s"\n' "$(dirname "$server")" "$server" "$P/kept" > "$P/bin/llama-server"
+printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s"\nexec "%s" "$@" --device none --cache-ram 1024 --swa-full -c 20480 -np 2 --kv-unified --slot-save-path "%s"\n' "$(dirname "$server")" "$server" "$P/kept" > "$P/bin/llama-server"
 chmod +x "$P/bin/llama-server"
 "$P/bin/llama-server" --version >/dev/null 2>&1 || stop "llama.cpp does not start on this computer. Please send the output of: $P/bin/llama-server --version"
 
