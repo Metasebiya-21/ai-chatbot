@@ -278,3 +278,16 @@ def test_a_new_chat_loads_the_pages_again_after_much_text():
     assert not model.loaded  # not in the middle of a chat
     mind.understand([], "ሰላም")
     assert model.loaded == ["restore"] and mind._written < 100
+
+
+def test_a_yes_that_the_model_heard_as_wrong_is_asked_again():
+    chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank", "send | wrong: number")
+    chat("ለአበበ 150 ብር ላክ በዚሁ ባንክ")
+    chat.session.task.details.update(number=NUMBER, spelled="yes")
+    chat.session.task.asked = "check"
+    reply = chat("አዎ አትክልት ነው")
+    assert not reply.card and chat.session.task.asked == "number"
+
+
+def test_the_way_is_read_from_the_words_when_the_model_leaves_it_out():
+    assert talk("send | to: አበበ | amount: 150 ብር")("ለአበበ 150 ብር በዚሁ ባንክ ላክ").text == replies.ASK["number"]

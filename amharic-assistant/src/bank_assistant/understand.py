@@ -197,7 +197,7 @@ class Understanding:
     def _answers(self, session: Session, text: str, meant: Meant) -> bool:
         """Does this message bring the open request any further?"""
         task, kind = session.task, KINDS[meant.want]
-        if task.kind != kind or task.asked == "check" and self._agrees(text) or meant.details.get("number") == "before" and session.numbers:
+        if task.kind != kind or task.asked == "check" and "wrong" not in meant.details and self._agrees(text) or meant.details.get("number") == "before" and session.numbers:
             return True
         reading, gone = self._details(session, text, meant.details, task, kind)
         return bool(gone or reading.unclear or any(task.details.get(k) != v for k, v in reading.details.items()))
@@ -206,7 +206,7 @@ class Understanding:
         want, task = meant.want, session.task
         if want in KINDS and was_closed and self._agrees(text):  # a bare yes never brings back what was cancelled
             return Reply(ReplyKind.CHAT, replies.NOTHING_OPEN, options=self.start)
-        if want in KINDS and task and task.asked == "check" and self._agrees(text):  # yes to the number that was read back; the card comes next
+        if want in KINDS and task and task.asked == "check" and "wrong" not in meant.details and self._agrees(text):  # yes to the number that was read back; the card comes next
             return self._checked_number(session, True, trace)
         if want in KINDS:
             return self._request(session, text, meant, trace)
@@ -350,7 +350,9 @@ class Understanding:
                 if name in said and self._heard(said[name], told):
                     found[name] = self._base.banks.usual(said[name]) if self._base.banks else said[name]
             # The way decides where the money goes: only from words that say it. Anything else is asked again.
-            if (way := WAYS.get(said.get("way", ""))) and any(w == way and words.search(text) for w, words in WAYS_SAID):
+            ways = {w for w, words in WAYS_SAID if words.search(text)}
+            way = WAYS.get(said.get("way", "")) or (next(iter(ways)) if len(ways) == 1 else None)  # said, but left out by the model
+            if way in ways:
                 found["way"] = way
                 held = (task.details if task else {}).get("number")
                 if way == flows.PHONE and held and not number and not self.talker.is_phone(held):
