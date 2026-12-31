@@ -263,3 +263,18 @@ def test_a_message_that_gives_the_request_nothing_is_read_again_without_it():
     chat("ለአበበ 150 ብር ላክ")
     reply = chat("ካርዴን ማገድ ፈልጌ ነበር")
     assert reply.kind is K.ANSWER and chat.session.task.asked == "way" and "[open" not in chat.model.asked[-1][-1]["content"]
+
+
+def test_a_new_chat_loads_the_pages_again_after_much_text():
+    model = Model(*["talk\nሰላም"] * 4)
+    model.loaded = []
+    model.slot = lambda slot, action, name, at_least=1: model.loaded.append(action) or True
+    mind = Mind(model, [PAGE], None, "{pages}", 0)
+    mind._kept = "copy.bin"
+    mind.understand([], "ሰላም")
+    assert not model.loaded
+    mind._written = 5000
+    mind.understand([{"role": "user", "content": "ሰላም"}, {"role": "assistant", "content": "talk\nሰላም"}], "እሺ")
+    assert not model.loaded  # not in the middle of a chat
+    mind.understand([], "ሰላም")
+    assert model.loaded == ["restore"] and mind._written < 100

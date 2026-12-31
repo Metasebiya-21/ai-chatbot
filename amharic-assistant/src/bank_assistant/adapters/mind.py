@@ -39,6 +39,9 @@ words ::= [^|\n?] [^|\n?]{0,39}
 number ::= [0-9]{1,3}
 '''
 LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in one step, because the rest is then read again
+# llama-server reuses the oldest places of its memory for new text, also with --swa-full, and those hold the pages. Then all of them are
+# read again (100 s and more on 4 CPU cores). Loading the saved copy takes about 2 s, so a new chat does that after this much text.
+RELOAD = 3000
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
 
 
@@ -59,6 +62,7 @@ class Mind(Oracle):
         pages = "\n".join(f"[{i}] {d.title}፦ {d.text}" for i, d in enumerate(self._pages, 1))
         self._system = prompt.replace("{names}", f" {names.all()}" if names else "").replace("{pages}", pages)
         self._strength = strength
+        self._kept, self._written = "", 0
         self._closest = Bm25Retriever(self._pages)
 
     def warm_up(self) -> None:
@@ -68,13 +72,17 @@ class Mind(Oracle):
         self._model.complete([{"role": "user", "content": "ሰላም"}], 1, self._strength, SLOT)  # sets the add-on first, or the slot is emptied
         loaded = self._model.slot(SLOT, "restore", name, READ)
         self._say([{"role": "user", "content": "ሰላም"}], 1)
-        if not loaded:
-            self._model.slot(SLOT, "save", name, READ)
+        if loaded or self._model.slot(SLOT, "save", name, READ):
+            self._kept, self._written = name, 0
         self._check("ሰላም", (), "")
 
     def understand(self, chat: list[dict[str, str]], text: str) -> Meant:
         """chat: earlier turns as this class wrote and read them. Raises like the chat model when that is down."""
-        return self.read(self._say([*chat, {"role": "user", "content": text}]))
+        if not chat and self._kept and self._written > RELOAD and self._model.slot(SLOT, "restore", self._kept, READ):
+            self._written = 0
+        said = self._say([*chat, {"role": "user", "content": text}])
+        self._written += int((len(text) + len(said)) * PIECES)
+        return self.read(said)
 
     def number_of(self, page: Document) -> int:
         return self._pages.index(page) + 1
