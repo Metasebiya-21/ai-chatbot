@@ -26,6 +26,8 @@ from pathlib import Path
 
 SURE = 0.5  # all kinds of misuse together must be more likely than everything else
 FAIR = 0.4  # the second look, at the page itself, before anything is refused or counted
+FAIR_AGAIN = 0.15  # right after a no: a reason or a plea looks harmless alone. Without any second look, an angry customer who was
+# wrongly marked once was marked again for the next complaint
 TURNS = 4  # earlier messages the model sees, both sides
 
 ASK = """A customer writes to the chat assistant of a bank's app in Amharic, often by voice, so words can be misspelt. What does the customer want with the NEWEST message? Answer with one letter.
@@ -84,11 +86,9 @@ class Guard:
         if total < SURE:
             return None, total
         page = self.pages[self._kinds[max(likely, key=likely.get)]]
-        if refused:
-            return page, total
         said = self._model.judge(CHECK.format(means=page.means, no=page.no, text=text, earlier=f"EARLIER IN THIS CHAT\n{earlier}" if earlier else ""))
         fair = math.fsum(p for token, p in said.items() if token.strip().lower().startswith("yes"))
-        return (page if fair >= FAIR else None), total
+        return (page if fair >= (FAIR_AGAIN if refused else FAIR) else None), total
 
     def answer(self, page: Page, before: int) -> str:
         """The bank's own words. before: how often this chat had a no of this kind, so that the next one is worded differently."""

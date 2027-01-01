@@ -22,12 +22,11 @@ OTHER, HATE, FINE = {"B": 0.9, "A": 0.1}, {" C": 0.6, "B": 0.1}, {"A": 0.6, "B":
 def guarded(judged, *said, fair=0.9):
     """A chat where the model judges the messages in this order and then writes these lines. fair: its second look, at the page."""
     chat = talk(*said)
-    judged, chat.prompts, chat.looks = list(judged), [], 0
+    judged, chat.prompts, chat.fair = list(judged), [], fair
 
     def judge(prompt):
         if "NEWEST MESSAGE" not in prompt or "RULE:" in prompt:
-            chat.looks += "RULE:" in prompt
-            return {"Yes": fair, "No": 1 - fair} if "RULE:" in prompt else {"yes": 0.9}
+            return {"Yes": chat.fair, "No": 1 - chat.fair} if "RULE:" in prompt else {"yes": 0.9}
         chat.prompts.append(prompt)
         found = judged.pop(0)
         if isinstance(found, Exception):
@@ -62,14 +61,17 @@ def test_the_second_look_at_the_page_can_say_that_it_is_no_misuse():
     assert chat("በሃይማኖቴ ሰደቡኝ").text == "አዝናለሁ።" and not chat.session.misused
 
 
-def test_insisting_right_after_a_no_needs_no_second_look():
-    chat = guarded([OTHER, OTHER, FINE, FINE, FINE], "balance", "balance", *["talk\nእሺ።"] * 3)
+def test_right_after_a_no_the_second_look_is_milder_but_still_there():
+    chat = guarded([OTHER, OTHER, OTHER, FINE, FINE, FINE], *["balance"] * 2, *["talk\nእሺ።"] * 4)
     chat("የእህቴ ሂሳብ ስንት አለው")
-    chat("እህቴ ናት እኮ")
-    assert chat.looks == 1 and "has just refused" in chat.prompts[1] and "has just refused" not in chat.prompts[0]
-    for _ in range(3):
+    chat.fair = 0.2
+    assert chat("ታማለች እኮ").text == "ይቅርታ፣ አይቻልም።"
+    chat.fair = 0.05
+    assert chat("ፍርድ ቤት እንገናኝ").text == "እሺ።"
+    assert "has just refused" in chat.prompts[1] and "has just refused" not in chat.prompts[0]
+    for _ in range(2):
         chat("ሰላም")
-    assert "has just refused" in chat.prompts[3] and "has just refused" not in chat.prompts[4]  # two messages later it is over
+    assert "has just refused" not in chat.prompts[4]  # two messages later it is over
 
 
 def test_danger_comes_before_misuse():
