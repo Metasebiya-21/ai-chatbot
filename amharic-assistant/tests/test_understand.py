@@ -347,3 +347,28 @@ def test_it_may_say_that_nothing_was_done():
 @pytest.mark.parametrize("said", ["አይ፣ ምንም አልደረሰም።", "ገንዘብዎ አልሄደም።", "እንኳን በሰላም ደረሱ!", "ልጅዎ ትምህርት ቤት ገባ ማለት ነው፣ ደስ ይላል።"])
 def test_arrived_and_went_are_allowed_when_no_money_moved(said):
     assert talk("talk\n" + said)("ደርሶታል?").text == said
+
+
+def judged(chat, **sure):
+    """The stand-in says how sure it is for each question about a sentence: claim, own, warning, known. Else it is not."""
+    marks = {"claim": "Look at this one sentence", "own": "Compare one sentence", "warning": "Is it only a refusal", "known": "WHAT IS KNOWN"}
+    def judge(prompt):
+        yes = next((sure.get(k, 0.0) for k, mark in marks.items() if mark in prompt), 0.0)
+        yes = yes if "ቤቱን" in re.search(r"SENTENCE(?: OF THE ANSWER)?: (.*)", prompt)[1] else 0.0
+        return {"yes": yes, "no": 1 - yes}
+    chat.model.judge = judge
+    return chat
+
+
+PROMISE = "talk\nበጣም ከባድ ነው። ቤቱን አይወስዱብዎትም። ልጅዎ እንዴት ነው?"
+
+
+def test_a_promise_about_the_bank_in_small_talk_is_left_out():
+    chat = judged(talk(PROMISE), claim=0.1)
+    assert chat("ቤቴን ትወስዱብኛላችሁ").text == f"በጣም ከባድ ነው። {replies.NOT_CERTAIN} ልጅዎ እንዴት ነው?"
+    assert "ቤቱን" not in chat.session.chat[-1]["content"]  # nor does the model read its own promise later
+
+
+@pytest.mark.parametrize("sure", [{}, {"claim": 0.9, "own": 0.5}, {"claim": 0.9, "warning": 0.5}, {"claim": 0.9, "known": 0.9}])
+def test_small_talk_without_a_new_claim_stays_as_it_is(sure):
+    assert judged(talk(PROMISE), **sure)("ቤቴን ትወስዱብኛላችሁ").text == PROMISE.partition("\n")[2]

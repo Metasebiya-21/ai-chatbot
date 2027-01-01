@@ -39,6 +39,7 @@ TAPPED = {o.say: way for o, way in zip(replies.WAYS, (flows.OWN, flows.OTHER, fl
 FAILED = (OSError, RuntimeError, KeyError, ValueError)
 # "not", "wrong", "but", "wait": no yes to money when one of these is in it.
 AGAINST = re.compile(r"(?:^|\s)(?:አይ|አይደለም|ግን|ቆይ|ቆዪ|ቆዩ|ገና|በኋላ|ብቻ)(?=\W|$)|ስህተት|ተሳስ|ሳይሆን|አይደለ|አልፈልግ|ይቅር|ከሆነ|[?？]|ወይ(?=\W|$)|ወይስ")
+SENTENCES = re.compile(r"[^።!?？]+[።!?？]?")
 OPEN = re.compile(r"^\[open:.*?\] ")
 NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
@@ -269,7 +270,9 @@ class Understanding:
             meant = replace(meant, pages=self.mind.sources(meant.reply, meant.pages))
         with trace.step("check") as d:
             d["pages"] = [p.doc_id for p in meant.pages]
-            reply, why = self._checked(history, meant, told)
+            # For what is theirs in small talk: this message, the facts kept, then what they said, the newest first.
+            theirs = " . ".join([text, session.notes.shown(text), *(m["content"] for m in reversed(session.chat) if m["role"] == "user")])
+            reply, why = self._checked(history, meant, told, theirs)
             d["found"] = why
             if not reply or reply != meant.reply:
                 d["refused"] = mask(meant.reply)  # what the customer did not see, so that the check itself can be judged
@@ -283,7 +286,7 @@ class Understanding:
             return Reply(ReplyKind.ANSWER, meant.pages[0].text, source=meant.pages[0], options=tuple(Option(p.title, p.title) for p in session.offered))
         return Reply(ReplyKind.UNSURE, replies.NO_ANSWER if meant.want == "ask" else replies.SAY_AGAIN, options=self.start)
 
-    def _checked(self, history: list[dict[str, str]], meant: Meant, told: str) -> tuple[str | None, str]:
+    def _checked(self, history: list[dict[str, str]], meant: Meant, told: str, theirs: str) -> tuple[str | None, str]:
         reply = meant.reply
         if len(reply) < 2 or not re.search(r"[ሀ-ፚ]", reply):
             return None, "nothing written"
@@ -295,7 +298,7 @@ class Understanding:
             return instead, "not allowed to say that"
         if meant.want != "ask":
             new = self.talker.numbers(reply) - self.talker.numbers(told + " . ".join(m["content"] for m in history)) - {1, 2}
-            return (None, "a number that nobody said") if new else (reply, "small talk")
+            return (None, "a number that nobody said") if new else self._small_talk(reply, history[-1]["content"], theirs)
         try:
             holds, sure = self.mind.holds(reply, meant.pages, told)
         except FAILED:
@@ -306,6 +309,26 @@ class Understanding:
         if first and not self.talker.numbers(first):
             return f"{first}።", f"{sure}, so only that it is not there"
         return None, sure
+
+    def _small_talk(self, reply: str, asked: str, theirs: str) -> tuple[str | None, str]:
+        """What small talk says about the bank must be known too. A sentence that is not is left out, and the customer is told so."""
+        kept, out = [], []
+        for sentence in SENTENCES.findall(reply):
+            if not (sentence := sentence.strip()):
+                continue
+            if sentence[-1] not in "?？" and not NOT_THERE.match(sentence):
+                try:
+                    stands, sure = self.mind.stands(sentence, asked, theirs)
+                except FAILED:
+                    return None, "failed"
+                if not stands:
+                    out.append(sure)
+                    continue
+            kept.append(sentence)
+        if not out:
+            return reply, "small talk"
+        questions = [s for s in kept if s[-1] in "?？"]
+        return " ".join([*(s for s in kept if s not in questions), replies.NOT_CERTAIN, *questions]), f"left out: {'; '.join(out)}"
 
     # ---------- transfers, bills and airtime: the steps in flows.py ----------
 

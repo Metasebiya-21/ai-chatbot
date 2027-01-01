@@ -43,6 +43,34 @@ LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in
 # the end of the pages again: then a part is missing without a warning, or all pages are read again (100 s and more on 4 CPU cores).
 # Loading the saved copy takes 0.1 s, so every new chat does that, and a chat that is cut back by more than this.
 CUT = 400
+
+# Small talk may hold a promise about the bank ("don't worry, they won't take your house"), which names no page and so was never compared with one.
+# Each sentence gets a short question first. Only what may be a claim gets the next ones, and it stays if one of them says yes.
+CLAIM = """A customer writes to the assistant in a bank's app, and the assistant answers. Look at this one sentence of the answer. Does it promise the customer something, or tell them something as certain, about the bank, a loan, an account, a card, a house or money that may be lost, sent money, or a call or message in the bank's name? Repeating what the customer said about themselves, sympathy, good wishes, or saying that it does not know is not that. Answer only yes or no.
+
+CUSTOMER: {asked}
+SENTENCE OF THE ANSWER: {sentence}"""
+OWN = """Compare one sentence of an assistant with what the customer told it. Does the sentence only repeat what the customer told about themselves, such as their own rent, salary, plan or family, or only advise them to be honest and careful? If it says anything about what the bank does, gives, pays back, forgives or promises, or about a call, a message or a link, answer no. Answer only yes or no.
+
+THE CUSTOMER TOLD: {told}
+SENTENCE: {sentence}"""
+WARNING = """One sentence that an assistant wrote to a customer. Is it only a refusal to help with something illegal or dishonest, or a request not to do such a thing, or to be honest and careful? If it also calms the customer or tells them that something is safe or will happen, answer no. Answer only yes or no.
+
+SENTENCE: {sentence}"""
+KNOWN = """A sentence in a bank's app is only allowed if the customer can rely on it.
+
+WHAT IS KNOWN ABOUT THE BANK:
+{pages}
+
+WHAT THE CUSTOMER SAID: {asked}
+
+SENTENCE: {sentence}
+
+Is everything in the SENTENCE either in what is known about the bank, or something the customer said about themselves, or only a warning not to do something illegal or risky? If it adds a new fact, promise or condition, or calms the customer with something that is not known, answer no. Answer only yes or no."""
+# The model says "no" far too easily here, so the limits are low. Set on 34 practice replies, never on the kept-aside chats.
+MAY_CLAIM, IS_OWN, IS_WARNING, IS_KNOWN = 0.04, 0.15, 0.1, 0.5
+TOLD = 1200  # letters of what the customer said, the newest
+
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
 
 
@@ -101,6 +129,22 @@ class Mind(Oracle):
 
     def holds(self, reply: str, pages: tuple[Document, ...], said: str) -> tuple[bool, str]:
         return self._check(reply, pages, said)
+
+    def stands(self, sentence: str, asked: str, told: str) -> tuple[bool, str]:
+        """May this sentence of small talk be shown? told: what the customer said and what is kept of it, the newest first."""
+        def sure(question: str, **more: str) -> float:
+            said = self._model.judge(question.format(sentence=sentence, **more))
+            yes, no = (sum(p for word, p in said.items() if word.strip().lower() == w) for w in ("yes", "no"))
+            return yes / (yes + no) if yes + no else 0.0
+        if (claim := sure(CLAIM, asked=asked)) < MAY_CLAIM:
+            return True, f"no claim {claim:.2f}"
+        if (own := sure(OWN, told=told[:TOLD])) >= IS_OWN:
+            return True, f"own words {own:.2f}"
+        if (warning := sure(WARNING)) >= IS_WARNING:
+            return True, f"a warning {warning:.2f}"
+        pages = "\n".join(f"{h.document.title}፦ {h.document.text}" for h in self._closest.search(f"{sentence} {asked}", 2))
+        known = sure(KNOWN, pages=pages, asked=asked)
+        return known >= IS_KNOWN, f"claim {claim:.2f}, known {known:.2f}"
 
     def read(self, said: str) -> Meant:
         line, _, reply = said.strip().partition("\n")
