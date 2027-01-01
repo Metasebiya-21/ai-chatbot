@@ -15,12 +15,14 @@ AFTER = "ንምስና"
 SUM = re.compile(r"(\d[\d,]*(?:\.\d+)?) ብር")
 
 
-def wrong(named: list[tuple[str, str]], facts: tuple[str, ...], rows: tuple[Transaction, ...], told: str, about: str = "") -> str:
-    """Why these names may not be shown, or "". told: what the customer said and what the assistant remembers. about: the one the look-up was for."""
+def wrong(named: list[tuple[str, str]], facts: tuple[str, ...], rows: tuple[Transaction, ...], told: str, about: str = "", parties: tuple[str, ...] = ()) -> str:
+    """Why these names may not be shown, or "". told: what the customer said and what the assistant remembers. about: the one the look-up was for.
+    parties: every registered name in the account. Its first letter belongs to it, also when it looks like "from" or "to"."""
+    whole = {w for p in parties for w in re.findall(r"[^\W\d_]+", fold(p))}
     data = " ".join([*facts, *(t.party for t in rows)])
     for name, amount in named:
         words = [w for w in re.findall(r"[^\W\d_]+", fold(name)) if len(w) > 1]
-        if not all(known(w, data) or known(w, told) or _yours(w, told) for w in words):
+        if not all(known(w, data, whole) or known(w, told, whole) or _yours(w, told) for w in words):
             return "a name that is not in the data"
         if not amount or about and all(known(w, about) for w in words):
             continue
@@ -30,10 +32,24 @@ def wrong(named: list[tuple[str, str]], facts: tuple[str, ...], rows: tuple[Tran
     return ""
 
 
+def broken(reply: str, parties: tuple[str, ...]) -> bool:
+    """Does a registered name stand in the reply with a wrong word in front, such as a first name that lost a letter?"""
+    said = re.findall(r"[^\W\d_]+", fold(reply))
+    names = [re.findall(r"[^\W\d_]+", fold(p)) for p in dict.fromkeys(parties)]
+    pairs = [(tuple(name[i:i + 2]), name[i - 1]) for name in names for i in range(1, len(name) - 1)]
+    for pair, first in pairs:
+        if sum(p == pair for p, _ in pairs) > 1:
+            continue  # "PLC" behind many names
+        for j in range(len(said) - 1):
+            if tuple(said[j:j + 2]) == pair and not (j and said[j - 1] in (first, *(b + first for b in BEFORE))):
+                return True
+    return False
+
+
 def _sums(words: list[str], facts: tuple[str, ...], rows: tuple[Transaction, ...]) -> set[Decimal]:
     """What the data gives for this name: its own entries, and the first sum behind it in a fact. Empty: the data cannot tell."""
     out = {t.amount for t in rows if all(known(w, t.party) for w in words)}
-    for part in (p for f in facts for p in re.split(r" / | እና ", f)):
+    for part in (p for f in facts for p in re.split(r" / |(?<=ወጪ) እና ", f)):
         text = fold(part)
         ends = [text.find(next(v for v in _ways(w) if v in text)) for w in words if any(v in text for v in _ways(w))]
         if words and len(ends) == len(words) and (m := SUM.search(part if len(part) == len(text) else text, max(ends))):
@@ -54,9 +70,9 @@ def _ways(word: str) -> list[str]:
     return ways + [w[:-1] for w in ways if w[-1] in AFTER and len(w) > 2]
 
 
-def known(word: str, text: str) -> bool:
+def known(word: str, text: str, whole: set[str] = frozenset()) -> bool:
     """Is this name in the text? Exactly, but for "to", "from", "and" and the like around either one."""
-    have = {v for w in re.findall(r"[^\W\d_]+", fold(text)) for v in _ways(w)}
+    have = {v for w in re.findall(r"[^\W\d_]+", fold(text)) for v in ([w] if w in whole else _ways(w))}
     return any(v in have for v in _ways(word))
 
 

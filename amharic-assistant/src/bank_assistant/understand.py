@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import replace
 import time
 from dataclasses import replace
 from datetime import date
@@ -491,51 +492,64 @@ class Understanding:
         bank = self._base._bank
         return bank.transactions(session.customer_id), next((a.available for a in bank.accounts(session.customer_id) if a.status == "active"), None)
 
-    def _in_words(self, session: Session, asked: str, found: spending.Found, trace: Trace, mood: str, about: str = "") -> str:
+    def _in_words(self, session: Session, asked: str, found: spending.Found, trace: Trace, mood: str, about: str = "", parties: tuple[str, ...] = ()) -> str:
         """The facts in the model's words, or as code wrote them if those words do not pass the check."""
         session.figures = True
         with trace.step("explain") as d:
             try:
                 written = self.teller.explain(asked, found.facts, mood)
                 d["found"] = self._figures_wrong(asked, found, written)
+                if not d["found"] and named.broken(written, parties):
+                    d["found"] = "a registered name that is not whole"
                 if not d["found"]:
                     told = [asked, *(m["content"] for m in session.chat if m["role"] == "user"), *(f"{f.key} {f.value}" for f in session.notes.now.values())]
-                    d["found"] = named.wrong(self.teller.names(written), (*found.facts, *spending.KINDS.values()), found.rows, " ".join(told), about)
+                    d["found"] = named.wrong(self.teller.names(written), (*found.facts, *spending.KINDS.values()), found.rows, " ".join(told), about, parties)
             except FAILED:
                 written, d["found"] = "", "failed"
             if d["found"]:
                 d["refused"] = mask(written)
-                return re.sub(r" \([^)]*\)", "", "። ".join(found.facts[:5]) + "።")
-        return written
+                written = re.sub(r" \([^)]*\)", "", "። ".join([f for f in found.facts if not f.startswith("ገና ያልተነገረ")][:5]) + "።")
+        # What a payment was for is known to nobody but the customer, so it has to be asked.
+        return written if not found.ask or re.search(r"[?？]", written) else f"{written} ለ{found.ask} የተከፈለው ለምን ነበር?"
 
     def _look(self, session: Session, text: str, before: str, trace: Trace, mood: str) -> Reply:
         asked = re.sub(OPEN, "", before)
+        known = session.known = session.known or spending.Known()
+        asking, session.asking = session.asking, ""
+        last_who = details(session.looked[1]).get("who", "") if session.looked else ""
         with trace.step("read") as d:
             try:
-                line = self.teller.read(asked, session.looked)
+                line = self.teller.read(asked, session.looked, asking)
             except FAILED:
                 d["result"] = "unavailable"
                 return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
             said = details(line)
             if "who" in said and not self._heard(said["who"], fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))):
                 del said["who"]  # a name that nobody said
+            if "about" in said and not self._heard(said["about"], fold(" ".join([asked, details(session.looked[1]).get("about", "") if session.looked else ""]))):
+                del said["about"]  # a purpose that nobody said
             amounts = self.talker.amounts_in(f"{said.get('amount', '')} ብር") & self.talker.amounts_in(f"{asked} ብር")
             said.pop("amount", None)
             if len(amounts) == 1:
                 said["amount"] = str(amounts.pop())
-            d["look"] = " ".join(v for k, v in said.items() if k not in ("who", "amount"))
+            d["look"] = " ".join(v for k, v in said.items() if k not in ("who", "amount", "about"))
         session.looked = (asked, line)
         with trace.step("bank: transactions") as d:
             try:
                 rows, available = self._rows(session)
-                found = spending.look_up(spending.Look(**said), rows, self._today(), available)
+                told = spending.note(known, rows, said, asking, last_who) if said["what"] == "note" else ()
+                found = spending.look_up(spending.Look(**said), rows, self._today(), available, known)
+                found = replace(found, facts=(*told, *found.facts))
+                if found.ask:
+                    session.asking = found.ask
+                    known.asked.add(found.ask)
             except BankUnavailable:
                 d["result"] = "unavailable"
                 return self._said(session, before, "look", Reply(ReplyKind.UNAVAILABLE, replies.NO_ACCOUNT_DATA))
             d["result"] = f"{len(found.facts)} facts, {len(found.rows)} rows"
         if found.facts == (spending.NO_LOANS,):
             return self._said(session, before, "look", Reply(ReplyKind.CHAT, spending.NO_LOANS))
-        return self._said(session, before, "look", Reply(ReplyKind.CHAT, self._in_words(session, asked, found, trace, mood, said.get("who", "")), transactions=found.rows,
+        return self._said(session, before, "look", Reply(ReplyKind.CHAT, self._in_words(session, asked, found, trace, mood, said.get("who", ""), tuple({t.party for t in rows if t.party})), transactions=found.rows,
                                                         balances=said["what"] == "balance", options=(replies.RESUME,) if session.task else ()))
 
     def _figures_wrong(self, asked: str, found: spending.Found, reply: str) -> str:

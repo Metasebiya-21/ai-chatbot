@@ -72,8 +72,9 @@ With `ASSISTANT_UNDERSTAND=on` the assistant answers questions such as "how much
 last month", "show my last three months" and "look at my spending and tell me what to cut". The model only says what to look
 up and explains the result (`adapters/teller.py`); `spending.py` does every sum. Words with a number, a difference or a main
 sum that is not in the facts are not shown. Months are Ethiopian, and a month that is not over is compared with the same days
-of the month before. The transactions are made up (`adapters/demo_transactions.py`). A real bank has to give each one a kind
-(food, transport, rent). The Amharic has not been checked by a native speaker.
+of the month before. The transactions are made up (`adapters/demo_transactions.py`). Each
+carries the registered name of the beneficiary, and everything is shown and grouped by that name. The type of transaction and a written
+reason may be missing. What a payment was for is never guessed: the assistant asks, and keeps the answer for the rest of the chat. The Amharic has not been checked by a native speaker.
 
 A customer who doubts the balance gets the latest entries and service charges, each with the balance after it. If the entries do
 not explain the difference, the facts say so. A budget for a bonus, a trip or the days until the next salary is planned over

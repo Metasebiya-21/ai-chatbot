@@ -15,7 +15,6 @@ from decimal import Decimal
 from bank_assistant.models import Transaction
 from bank_assistant.spending import OWN, birr, ethiopian, month_of, said_day
 
-FIXED = ("rent", "school", "utilities", "phone")  # comes every month and cannot wait
 SHARES = ((re.compile(r"ግማ[ሽሹ]"), Decimal(1) / 2), (re.compile(r"ሩብ"), Decimal(1) / 4), (re.compile(r"ሲሶ"), Decimal(1) / 3))
 PERCENT = re.compile(r"(\d{1,3}) ?(?:%|በመቶ|ፐርሰንት)")
 
@@ -57,12 +56,19 @@ def next_salary(rows: list[Transaction], today: date) -> date | None:
     return next(d for back in (0, -1, -2) if (d := month_of(today, back)[0] + timedelta(day - 1)) > today)
 
 
+def every_month(rows: list[Transaction], today: date) -> set[tuple[str, Decimal]]:
+    """Who got the same sum in both of the last two whole months: that is what a record can tell about rent, school or a subscription."""
+    paid = [{(t.party, t.amount) for t in rows if t.side == "out" and t.party and t.kind != OWN and month_of(today, b)[0] <= t.day <= month_of(today, b)[1]} for b in (1, 2)]
+    return paid[0] & paid[1]
+
+
 def still_due(rows: list[Transaction], today: date, until: date) -> list[tuple[str, Decimal]]:
     """Payments of last month that come every month, whose day falls between now and then, and that were not made yet."""
     due = []
     first, last = month_of(today, 1)
+    monthly = every_month(rows, today)
     for t in rows:
-        if t.kind in FIXED and t.side == "out" and first <= t.day <= last:
+        if (t.party, t.amount) in monthly and first <= t.day <= last:
             again = month_of(today)[0] + (t.day - first)
             if today < again < until and not any(r.party == t.party and r.day > last for r in rows):
                 due.append((t.party, t.amount))
@@ -93,8 +99,9 @@ def facts(plan: Plan, rows: list[Transaction], today: date, available: Decimal |
                 said.append(f"እስከ ደሞዝ የሚጎድለው፦ {birr(-free)}")
             else:
                 said.append(f"እስከ ደሞዝ በቀን ማውጣት የሚቻለው፦ {birr((free / days).quantize(Decimal(1), rounding='ROUND_DOWN'))}")
-                recent = [t for t in rows if t.side == "out" and t.kind not in (*FIXED, OWN) and t.day > today - timedelta(30)]
-                said.append(f"ባለፉት 30 ቀናት ከኪራይና ከመሳሰሉት ውጪ በቀን የወጣው በአማካይ፦ {birr((sum((t.amount for t in recent), Decimal(0)) / 30).quantize(Decimal(1)))}")
+                monthly = every_month(rows, today)
+                recent = [t for t in rows if t.side == "out" and t.kind != OWN and (t.party, t.amount) not in monthly and t.day > today - timedelta(30)]
+                said.append(f"ባለፉት 30 ቀናት በየወሩ ከሚከፈሉት ውጪ በቀን የወጣው በአማካይ፦ {birr((sum((t.amount for t in recent), Decimal(0)) / 30).quantize(Decimal(1)))}")
     missing += [f"{k} ምን ያህል እንደሚያስፈልግ" for k, v in plan.goals.items() if v is None]
     if not plan.goals:
         missing.append("ገንዘቡን ለምን ለምን እንደሚፈልጉት" if plan.sum else "በቅድሚያ ምን ወጪ እንዳለባቸው")

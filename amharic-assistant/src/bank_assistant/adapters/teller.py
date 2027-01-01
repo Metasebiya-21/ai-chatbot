@@ -8,33 +8,37 @@ from __future__ import annotations
 
 import re
 
+from bank_assistant import named
 from bank_assistant.adapters.mind import one_question
+from bank_assistant.amharic import fold
 from bank_assistant.spending import ASKED, MONTHS, PERIODS, WHATS
 
-GRAMMAR = r'''root ::= "what: " (%s) (" | period: " (%s) | " | month: " (%s))? (" | side: " ("in" | "out"))? " | kind: " ("all" | %s) (" | who: " [^|\n?]{2,40})? (" | amount: " [^|\n?]{1,30})? (" | sort: largest")? "\n"?
-''' % tuple(" | ".join(f'"{x}"' for x in xs) for xs in (WHATS, PERIODS, MONTHS, ASKED))
+GRAMMAR = r'''root ::= "what: " (%s) (" | period: " (%s)MONTHS)? (" | side: " ("in" | "out"))? " | kind: " ("all" | %s) (" | about: " [ሀ-ፚ] [^|\n?]{1,30})? (" | who: " [^|\n?]{2,40})? (" | amount: " [^|\n?]{1,30})? (" | sort: largest")? "\n"?
+''' % tuple(" | ".join(f'"{x}"' for x in xs) for xs in (WHATS, PERIODS, ASKED))
 
 READ = """A bank customer asks, in Amharic, about the money that came in or went out of their own account. Write what to look up, on one line. The words come from speech recognition and may be misspelt or English words in Amharic letters.
 
 what, always one of:
 list = show the single transactions: ግብይቶች, ዝርዝር, እንቅስቃሴ, ትራንዛክሽን; also "what did I pay yesterday"
 total = how much in all; whether something came in or was paid
-groups = on what the money goes, split by kind
+groups = where the money goes, to whom most of it is paid
 compare = more or less than before, rising or falling, this month against the last
 review = feedback, advice or an analysis of how they spend; what they could cut
 loans = a loan or debt they still owe (ብድር, እዳ)
 balance = they doubt their balance or a deduction, or want to know how it came about, in any words and any mood: asking, worried, accusing
+note = they tell what a payment was for or who somebody is, often as the answer to what they were asked
 
 Then only what the customer said:
 period: today, yesterday, this week, last week, this month, last month, 3 months. Nothing when no time was said
 month: when they name a month, instead of period
 side: in = came in, income, was sent to me. out = went out, spent, paid, I sent. Nothing when they mean both or did not say
-kind: all, unless they name one kind themselves: food (ምግብ, ገበያ), cafe (ካፌ, ቡና, ምግብ ቤት), transport (ታክሲ, ነዳጅ, አውቶቡስ), rent (ኪራይ), phone (ስልክ, ካርድ መሙላት, ኢንተርኔት), utilities (መብራት, ውሃ), shopping (ልብስ, ዕቃ), people (money sent to people in general), health (ሕክምና, መድኃኒት), school (ትምህርት), cash (ኤቲኤም, ጥሬ ገንዘብ), fees (what the bank charged), salary (ደሞዝ), received (money from people in general)
-who: only a person or shop they named, without the ለ or ከ in front. A name is never a kind
+kind: the bank's type of transaction. all, unless they name one: transfer (money sent to people in general), payment (paid to merchants in general), bill (bills in general), airtime (የስልክ ካርድ, አየር ሰዓት), cash (ኤቲኤም, ጥሬ ገንዘብ), fees (what the bank charged), salary (ደሞዝ)
+about: what the money was for, when they name that, as the bare word: ምግብ, ታክሲ, ኪራይ, ልብስ, መብራት, ካፌ. Never a word for money or spending itself
+who: only a person or business they named, without the ለ or ከ in front. Nothing for ማን, እሱ or እዛ
 amount: only the sum that they say is missing or was deducted, in their own words
 sort: largest = when they ask for the biggest
 
-A line "Before:" is their last question and how it was read. When the new message is short and only changes one thing, keep the rest. When they did not understand the answer, write the same line again.
+A line "Before:" is their last question and how it was read. "Asked:" is whose payment the assistant has just asked about. When the new message is short and only changes one thing, keep the rest. When they did not understand the answer, write the same line again.
 
 Message: በዚህ ሳምንት ምን ያህል ወጪ አወጣሁ
 what: total | period: this week | side: out | kind: all
@@ -57,7 +61,7 @@ what: compare | side: out | kind: all
 Message: የሰኔን ወጪ ከግንቦት ወጪ ጋር አነጻጽርልኝ
 what: compare | month: ሰኔ | side: out | kind: all
 Message: ለነዳጅ ካለፈው ወር ይልቅ አብዝቻለሁ እንዴ
-what: compare | side: out | kind: transport
+what: compare | side: out | kind: all | about: ነዳጅ
 Message: ባንኩ ለአገልግሎት ስንት ቆረጠብኝ
 what: total | side: out | kind: fees
 Message: ደሞዝ ደርሷል ወይ
@@ -81,18 +85,29 @@ what: balance | kind: all | amount: 350 ብር
 Before: ብሬን በላችሁት እኮ! => what: balance | kind: all
 Message: 700 ብር ነው
 what: balance | kind: all | amount: 700 ብር
-Before: ለኪራይ ስንት ከፈልኩ በዚህ ወር => what: total | period: this month | side: out | kind: rent
+Message: ለኤቲኤም ስንት አወጣሁ
+what: total | side: out | kind: cash
+Before: ለኪራይ ስንት ከፈልኩ በዚህ ወር => what: total | period: this month | side: out | kind: all | about: ኪራይ
 Message: በግንቦትስ
-what: total | month: ግንቦት | side: out | kind: rent
-Before: ለኪራይ ስንት ከፈልኩ በዚህ ወር => what: total | period: this month | side: out | kind: rent
+what: total | month: ግንቦት | side: out | kind: all | about: ኪራይ
+Before: ለኪራይ ስንት ከፈልኩ በዚህ ወር => what: total | period: this month | side: out | kind: all | about: ኪራይ
 Message: ለመድኃኒትስ
-what: total | period: this month | side: out | kind: health
+what: total | period: this month | side: out | kind: all | about: መድኃኒት
+Asked: ጫልቱ ዲባባ ቶላ
+Message: ለልጄ የትምህርት ቤት ዩኒፎርም ነው
+what: note | kind: all | about: ዩኒፎርም
+Before: ለነዳጅ ስንት ሄደ => what: total | side: out | kind: all | about: ነዳጅ
+Message: ቶላ ማደያ ነው
+what: note | kind: all | about: ነዳጅ | who: ቶላ ማደያ
+Message: ለከበደ የምልከው ዕቁብ ነው
+what: note | kind: all | about: ዕቁብ | who: ከበደ
 Before: የዚህ ወር ወጪዬ ስንት ነው => what: total | period: this month | side: out | kind: all
 Message: ምን ላይ ነው የበዛው
 what: compare | period: this month | side: out | kind: all"""
 
 EXPLAIN = """You are the assistant of an Ethiopian bank, inside its app. The customer asked about their own money. Code has looked it up and worked out the FIGURES. Answer in natural, warm, spoken Amharic, always polite to the customer (እርስዎ).
 
+- The bank's record holds the registered name of who was paid and the type of transaction, never what the money was for. Say the name as it stands in the FIGURES. Never say or guess what kind of shop it is or what was bought, unless a reason stands beside the name between « ».
 - First answer exactly what they asked. Then at most one or two more figures that matter for the question. Two short sentences, three when they asked for feedback. Leave the rest out.
 - Copy every number exactly, with its own meaning: for what, which period, more or less. Never work out a number yourself. Say nothing that is not in the FIGURES, no reasons and no guesses.
 - What went out: አውጥተዋል. What came in: ገብቶልዎታል. What is left: ተርፎዎታል. Before, in the last month: አውጥተው ነበር. Do not read out the dates in brackets, and say እስካሁን when the month is not over.
@@ -106,20 +121,28 @@ EXPLAIN = """You are the assistant of an Ethiopian bank, inside its app. The cus
 
 FEELING: none
 QUESTION: በዚህ ሳምንት ምን ያህል ወጪ አወጣሁ
-FIGURES: በዚህ ሳምንት (ሰኔ 3 እስከ ሰኔ 6) የወጣ፦ 2,140 ብር፣ 5 ጊዜ; ባለፈው ሳምንት በተመሳሳይ ቀናት (ግንቦት 26 እስከ ግንቦት 29)፦ 1,600 ብር፣ ስለዚህ በ540 ብር ጨምሯል; ትልቁ፦ ሰኔ 4፣ ገበያ፣ 1,200 ብር ወጪ
-በዚህ ሳምንት እስካሁን 2,140 ብር አውጥተዋል። ካለፈው ሳምንት በ540 ብር ይበልጣል፤ ትልቁ ለገበያ የወጣው 1,200 ብር ነው።
+FIGURES: በዚህ ሳምንት (ሰኔ 3 እስከ ሰኔ 6) የወጣ፦ 2,140 ብር፣ 5 ጊዜ; ባለፈው ሳምንት በተመሳሳይ ቀናት (ግንቦት 26 እስከ ግንቦት 29)፦ 1,600 ብር፣ ስለዚህ በ540 ብር ጨምሯል; ትልቁ፦ ሰኔ 4፣ ጫልቱ ዲባባ ቶላ፣ 1,200 ብር ወጪ
+በዚህ ሳምንት እስካሁን 2,140 ብር አውጥተዋል። ካለፈው ሳምንት በ540 ብር ይበልጣል፤ ትልቁ ለጫልቱ ዲባባ ቶላ የተከፈለው 1,200 ብር ነው።
 FEELING: none
 QUESTION: ከጫልቱ ብር ገብቶልኛል እንዴ
 FIGURES: በዚህ ወር እስካሁን (ሰኔ 1 እስከ ሰኔ 6) ከጫልቱ የገባ ገንዘብ አልተገኘም; የመጨረሻው፦ ግንቦት 12፣ ጫልቱ፣ 700 ብር ገቢ
 በዚህ ወር ከጫልቱ የገባ ብር የለም። የመጨረሻው ግንቦት 12 የገባው 700 ብር ነው።
 FEELING: none
 QUESTION: አወጣጤን ገምግምልኝ
-FIGURES: በዚህ ወር እስካሁን (ሰኔ 1 እስከ ሰኔ 20) የገባ፦ 15,000 ብር፣ የወጣ፦ 11,300 ብር፣ የተረፈ፦ 3,700 ብር; ካለፈው ወር ተመሳሳይ ቀናት (10,100 ብር) ጋር ሲነጻጸር ወጪው በ1,200 ብር ጨምሯል; ጥሩ ጎን፦ ምግብ በ400 ብር ቀንሷል; ትኩረት የሚፈልግ፦ ስልክና ኢንተርኔት ከ300 ብር ወደ 900 ብር ጨምሯል; ሊሞከር የሚችል፦ ስልክና ኢንተርኔት ወደ ባለፈው ወር መጠን ቢመለስ 600 ብር ይተርፋል; ትልቁ ወጪ፦ የቤት ኪራይ 5,000 ብር
-ለምግብ የሚያወጡትን በ400 ብር ቀንሰዋል፣ በርቱ! ስልክና ኢንተርኔት ግን ከ300 ብር ወደ 900 ብር ከፍ ብሏል። እሱን ብቻ ወደ ቀድሞው ቢመልሱት 600 ብር ይተርፍዎታል፣ ይሞክሩታል?
+FIGURES: በዚህ ወር እስካሁን (ሰኔ 1 እስከ ሰኔ 20) የገባ፦ 15,000 ብር፣ የወጣ፦ 11,300 ብር፣ ከወሩ ገቢ ገና ያልወጣ፦ 3,700 ብር; ካለፈው ወር ተመሳሳይ ቀናት (10,100 ብር) ጋር ሲነጻጸር ወጪው በ1,200 ብር ጨምሯል; ትልቁ ወጪ፦ ደረጀ ሞገስ ባልቻ «የቤት ኪራይ» 5,000 ብር; ጥሩ ጎን፦ ለጫልቱ ዲባባ ቶላ የተከፈለው በ400 ብር ቀንሷል; ትኩረት የሚፈልግ፦ ለቶላ እና ልጆቹ ንግድ የተከፈለው ከ300 ብር ወደ 900 ብር ጨምሯል; ገና ያልተነገረ፦ ለቶላ እና ልጆቹ ንግድ የተከፈለው ለምን እንደነበር
+ለጫልቱ ዲባባ ቶላ የከፈሉት በ400 ብር ቀንሷል፣ በርቱ! ለቶላ እና ልጆቹ ንግድ የከፈሉት ግን ከ300 ብር ወደ 900 ብር ከፍ ብሏል። ክፍያው ለምን ነበር?
+FEELING: none
+QUESTION: ለካፌ ነው
+FIGURES: ተይዟል፦ ለቶላ እና ልጆቹ ንግድ የሚከፈለው «ካፌ» ነው; በዚህ ወር እስካሁን (ሰኔ 1 እስከ ሰኔ 20) ለቶላ እና ልጆቹ ንግድ የወጣ፦ 900 ብር፣ 3 ጊዜ; ባለፈው ወር በተመሳሳይ ቀናት (ግንቦት 1 እስከ ግንቦት 20)፦ 300 ብር፣ ስለዚህ በ600 ብር ጨምሯል
+እሺ፣ ለካፌ መሆኑን ይዣለሁ። በዚህ ወር ለካፌው 900 ብር ከፍለዋል፣ ባለፈው ወር በተመሳሳይ ቀናት 300 ብር ነበር።
+FEELING: none
+QUESTION: ለምሳ ስንት አወጣሁ
+FIGURES: «ምሳ» የሚል ስም ወይም ምክንያት ያለው ክፍያ አልተገኘም; በባንኩ መዝገብ ላይ ያለው የተቀባዩ ስም ነው፣ ክፍያው ለምን እንደነበር አይታይም; ምክንያታቸው ያልታወቀ ትልልቅ ክፍያዎች፦ ጫልቱ ዲባባ ቶላ፣ 1,200 ብር / ቶላ እና ልጆቹ ንግድ፣ 900 ብር; ገና ያልተነገረ፦ ከእነዚህ ለምሳ የተከፈለው የትኛው እንደሆነ
+የባንኩ መዝገብ የተቀባዩን ስም እንጂ ክፍያው ለምን እንደነበር አያሳይም። ከትልልቆቹ ለጫልቱ ዲባባ ቶላ 1,200 ብር፣ ለቶላ እና ልጆቹ ንግድ 900 ብር ተከፍሏል። ለምሳ የከፈሉት ለየትኛው ነው?
 FEELING: none
 QUESTION: ለነዳጅ ካለፈው ወር ይልቅ አብዝቻለሁ እንዴ
-FIGURES: በዚህ ወር እስካሁን (ሰኔ 1 እስከ ሰኔ 20) ትራንስፖርት የወጣ፦ 2,200 ብር; ባለፈው ወር በተመሳሳይ ቀናት (ግንቦት 1 እስከ ግንቦት 20)፦ 2,900 ብር; የወጣ ገንዘብ በ700 ብር ቀንሷል
-አይ፣ እንዲያውም ቀንሰዋል። በዚህ ወር ለትራንስፖርት 2,200 ብር አውጥተዋል፣ ባለፈው ወር በተመሳሳይ ቀናት 2,900 ብር ነበር።
+FIGURES: በዚህ ወር እስካሁን (ሰኔ 1 እስከ ሰኔ 20) «ነዳጅ» የሚል ስም ወይም ምክንያት ያለው የወጣ፦ 2,200 ብር; ባለፈው ወር በተመሳሳይ ቀናት (ግንቦት 1 እስከ ግንቦት 20)፦ 2,900 ብር; የወጣ ገንዘብ በ700 ብር ቀንሷል
+አይ፣ እንዲያውም ቀንሰዋል። በዚህ ወር ለነዳጅ 2,200 ብር አውጥተዋል፣ ባለፈው ወር በተመሳሳይ ቀናት 2,900 ብር ነበር።
 FEELING: angry
 QUESTION: ብሬን በላችሁት እኮ!
 FIGURES: ከሰኔ 14 በፊት የነበረው ቀሪ፦ 6,300 ብር; ከዚያ ወዲህ የገባ፦ 0 ብር፣ የወጣ፦ 2,430 ብር; ከወጣው ውስጥ የባንክ ክፍያ፦ 30 ብር (የማስተላለፊያ ክፍያ 30 ብር); አሁን ያለው ቀሪ፦ 3,870 ብር; ትልቁ ወጪ፦ ሰኔ 16፣ ጫልቱ፣ 1,800 ብር ወጪ; ዝርዝሩ ከነቀሪው ከመልሱ በታች ለደንበኛው ይታያል
@@ -152,7 +175,7 @@ FEEL = """A customer of a bank writes to its assistant in the bank's app, in Amh
 feeling: none, angry, frightened, worried, sad, depressed (low for days, no joy in anything), ashamed, hurt, tired, suspicious, confused or happy (also excited). A plain question or request has none
 wants, one of:
 danger = they may harm themselves, no longer want to live, or somebody threatens or hurts them, also when money is the reason
-past money = something that the past transactions of their own account answer: what came in or went out, how much they spent, paid or sent before, whether somebody's money or the salary arrived, on what their money goes, their own spending looked at, analysed or judged, with advice on it, a deduction, a loan they owe; also any doubt, worry or accusation that money is missing or that the balance is not right, also in the form of a question or an insult; also when they do not understand the figures they were just shown
+past money = something that the past transactions of their own account answer: what came in or went out, how much they spent, paid or sent before, whether somebody's money or the salary arrived, on what their money goes, their own spending looked at, analysed or judged, with advice on it, a deduction, a loan they owe, who somebody is that they paid or that paid them; also any doubt, worry or accusation that money is missing or that the balance is not right, also in the form of a question or an insult; also when they do not understand the figures they were just shown, and when they tell what a payment was for or who the person is who was paid
 plan = to plan what to do with money that they have or will get, or how to live until the next salary: a bonus or gift to divide, a trip, a feast, something to buy or save for, money that is running out; also an answer to a question about such a plan
 balance = only to see how much is in the account now
 send = to send money or top up a phone now, also when it is misheard
@@ -210,6 +233,10 @@ feeling: none | wants: past money
 Before: ለኪራይ ምን ያህል ከፍዬ ነበር
 Message: ቁጥሩ በዛብኝ፣ አልተረዳሁትም
 feeling: confused | wants: past money
+Before: አወጣጤን ገምግመህ ምከረኝ
+Asked: ለጫልቱ ዲባባ ቶላ የተከፈለው ለምን ነበር?
+Message: ለጫማ ነው
+feeling: none | wants: past money
 Before: ቀሪዬ እንዴት እንዲህ አነሰ፣ ጨነቀኝ
 Message: አያቴ ሦስት ሺህ ብር ሰጡኝ፣ ደስ ብሎኛል!
 feeling: happy | wants: plan
@@ -258,17 +285,21 @@ Message: ለሠርግ ልብስ ሁለት ሺህ ብር ያስፈልገኛል፣
 የሠርግ ልብስ = ሁለት ሺህ ብር"""
 
 
+EXPLAIN_GRAMMAR = r"""root ::= [ሀ-፿0-9 ,.%?!«»()/:;-]+"""  # no letters of another script
+
 NAMES_GRAMMAR = r'''root ::= "none" | item (" | " item){0,7}
 item ::= [ሀ-ፚ] [^|\n=]{1,30} " = " ("-" | [0-9] [0-9,.]{0,12})'''
 
-NAMES = """Below is an Amharic message from a bank's assistant to a customer. List every person, shop, company or place that it names, one after the other, each with the sum of money that the message gives for it, in digits, or - when it gives none.
+NAMES = """Below is an Amharic message from a bank's assistant to a customer. List every person, business or place that it names, and every kind of shop or thing that it says the money was for, one after the other, each with the sum of money that the message gives for it, in digits, or - when it gives none.
 
-Write a name as the message has it, without ለ, ከ, በ or የ in front. A word right behind "to" or "from" in front of a sum, such as the ጫልቱ in "ለጫልቱ 300 ብር", is a name unless it says what the money was for. Not a name: kinds of spending (ምግብ, ታክሲ, ኪራይ, መብራት, የባንክ ክፍያ, ደሞዝ), months, days, the bank, the customer.
-none = it names nobody
+Write each as the message has it, without ለ, ከ, በ or የ in front. Leave out: months, days, the bank, its charges, the salary, the customer.
+none = it names nobody and nothing
 
 Message: ከሰኔ 14 ወዲህ 2,430 ብር ወጥቷል። ትልቁ ወጪ ሰኔ 16 ላይ ለጫልቱ 1,800 ብር ነው።
 ጫልቱ = 1,800
 Message: በዚህ ወር ለምግብ 2,100 ብር አውጥተዋል፣ ከባለፈው ወር በ300 ብር ቀንሷል።
+ምግብ = 2,100
+Message: በዚህ ወር 9,300 ብር አውጥተዋል፣ 12 ብሩ የባንክ ክፍያ ነው።
 none
 Message: ለከበደ 500 ብር ልከዋል፣ ከብርቱካን ዳቦ ቤት ደግሞ በ120 ብር ገዝተዋል።
 ከበደ = 500 | ብርቱካን ዳቦ ቤት = 120
@@ -280,7 +311,7 @@ ALL = " | kind: all"
 
 
 def with_kind(line: str) -> str:
-    return line if "| kind: " in line else re.sub(r"(?= \| (?:who|amount|sort): |$)", ALL, line.strip(), count=1)
+    return line if "| kind: " in line else re.sub(r"(?= \| (?:about|who|amount|sort): |$)", ALL, line.strip(), count=1)
 
 
 class Teller:
@@ -296,11 +327,16 @@ class Teller:
         said = details(line)
         return said.get("feeling", "none"), said.get("wants", "unclear")
 
-    def read(self, text: str, before: tuple[str, str] | None) -> str:
-        """before: the last question about transactions in this chat and the line it was read as. A full sentence is read alone: the model added a kind nobody named."""
+    def read(self, text: str, before: tuple[str, str] | None, asking: str = "") -> str:
+        """before: the last question about transactions in this chat and the line it was read as. A full sentence is read alone: the model added a kind nobody named.
+        asking: whose payment the assistant has just asked about."""
         front = f"Before: {before[0]} => {with_kind(before[1])}\n" if before and len(text.split()) <= SHORT else ""
+        front += f"Asked: {asking}\n" if asking else ""
+        # Only a month that was named can be written: for "last month" the model once wrote a month of its own.
+        months = " | ".join(f'"{m}"' for m in MONTHS if named.known(fold(m), f"{text} {front}"))
+        grammar = GRAMMAR.replace("MONTHS", f' | " | month: " ({months})' if months else "")
         # The model has to choose a kind or "all". Free to leave it out, it now and then added one that nobody had named.
-        return self._say(READ, f"{front}Message: {text}", 60, grammar=GRAMMAR).replace(ALL, "")
+        return self._say(READ, f"{front}Message: {text}", 60, grammar=grammar).replace(ALL, "")
 
     def plan(self, text: str, so_far: str, asked: str) -> list[tuple[str, str]]:
         """What this message adds to the plan: ("money", words) and (goal, words or "?")."""
@@ -309,13 +345,15 @@ class Teller:
         return [(k.strip(), v.strip()) for k, _, v in (p.partition("=") for p in line.split("|")) if v.strip()]
 
     def explain(self, text: str, facts: tuple[str, ...], mood: str = "none") -> str:
-        reply = self._say(EXPLAIN, f"FEELING: {mood}\nQUESTION: {text}\nFIGURES: {'; '.join(facts)}", 200)
+        reply = self._say(EXPLAIN, f"FEELING: {mood}\nQUESTION: {text}\nFIGURES: {'; '.join(facts)}", 200, grammar=EXPLAIN_GRAMMAR)
         return one_question(" ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።"))
 
     def names(self, reply: str) -> list[tuple[str, str]]:
         """Who and what place a reply names, each with its sum in digits or "". Only a list: code compares it with the data."""
         line = self._say(NAMES, f"Message: {reply}", 120, grammar=NAMES_GRAMMAR)
-        return [(k.strip(), v.strip().strip("-")) for k, _, v in (p.partition("=") for p in line.split("|")) if v.strip()]
+        listed = [(k.split(), v.strip().strip("-")) for k, _, v in (p.partition("=") for p in line.split("|")) if v.strip()]
+        # A word that the list spells otherwise than the reply says nothing about the reply.
+        return [(" ".join(w for w in words if w in reply), v) for words, v in listed if any(w in reply for w in words)]
 
     def warm_up(self) -> None:
         for system in (FEEL, READ, PLAN, EXPLAIN, NAMES):

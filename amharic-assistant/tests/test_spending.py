@@ -10,7 +10,7 @@ from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.adapters.demo_transactions import made_up
 from bank_assistant.adapters.mind import one_question
 from bank_assistant.models import Transaction
-from bank_assistant.spending import Look, ethiopian, gregorian, look_up, month_of, spans
+from bank_assistant.spending import Known, Look, ethiopian, gregorian, look_up, month_of, spans
 from bank_assistant.wire import to_json
 from test_understand import talk
 
@@ -46,20 +46,51 @@ def test_money_in_and_out():
     assert "23,901 ብር" in said[0] and "27,500 ብር" in said[1] and "3,599 ብር" in said[2]  # the 1,000 to the own account is in neither
 
 
-def test_one_kind_with_the_month_before():
-    said = " ".join(facts(what="total", kind="food"))
-    assert "3,250 ብር" in said and "3,370 ብር" in said and "በ120 ብር ቀንሷል" in said
+def test_one_type_with_the_month_before():
+    said = " ".join(facts(what="total", kind="bill"))
+    assert "4,399 ብር" in said and "4,354 ብር" in said and "በ45 ብር ጨምሯል" in said
 
 
 def test_compare_names_what_rose_and_fell():
     said = " ".join(facts(what="compare"))
     assert "23,901 ብር" in said and "21,156 ብር" in said and "በ2,745 ብር ጨምሯል" in said
-    assert "ልብስና ዕቃ፣ ከ0 ብር ወደ 1,850 ብር" in said and "ትራንስፖርት፣ ከ1,650 ብር ወደ 630 ብር" in said
+    assert "ናርዶስ ኃይሌ ንጉሤ፣ ከ0 ብር ወደ 1,850 ብር" in said and "ፈለቀ ጎዳና ትራንስፖርት አ.ማ፣ ከ1,650 ብር ወደ 630 ብር" in said
 
 
-def test_feedback_says_what_could_be_saved():
-    said = " ".join(facts(what="review"))  # not clothes, which were bought in one month only
-    assert "ካፌና ምግብ ቤት ወደ ባለፈው ወር መጠን ቢመለስ 1,550 ብር ይተርፋል" in said and "ትራንስፖርት በ1,020 ብር ቀንሷል" in said
+CAFE = "ዘነበች እና ልጆቿ ኃ.የተ.የግ.ማ"
+
+
+def test_feedback_asks_what_it_was_for_before_it_says_what_could_be_saved():
+    found = look_up(Look("review"), ROWS, TODAY)
+    said = " ".join(found.facts)
+    assert "ፈለቀ ጎዳና ትራንስፖርት አ.ማ የተከፈለው በ1,020 ብር ቀንሷል" in said and "ከ780 ብር ወደ 2,070 ብር ጨምሯል" in said and "ይተርፋል" not in said
+    assert found.ask == CAFE and CAFE in found.facts[-1]
+    told = look_up(Look("review"), ROWS, TODAY, known=Known({CAFE: "ካፌ"}))
+    assert not told.ask and f"ለ{CAFE} «ካፌ» የሚከፈለው ወደ ባለፈው ወር መጠን ቢመለስ 1,290 ብር ይተርፋል" in told.facts[-1]
+
+
+def test_a_purpose_is_never_guessed():
+    assert "7,500 ብር" in facts(what="total", about="ኪራይ")[0]  # the customer wrote it as the reason
+    unknown = " ".join(facts(what="total", about="ታክሲ"))
+    assert "አልተገኘም" in unknown and "የትኛው እንደሆነ" in unknown
+    known = Known({"ፈለቀ ጎዳና ትራንስፖርት አ.ማ": "ታክሲ"})
+    assert "630 ብር" in look_up(Look("total", about="ታክሲ"), ROWS, TODAY, known=known).facts[0]
+    assert all(t.party or t.kind in ("cash", "fees", spending.OWN) for t in ROWS)
+
+
+def test_what_the_customer_says_about_a_payment_is_kept():
+    c = chat("look", "what: compare | side: out", "ለናርዶስ ኃይሌ ንጉሤ 1,850 ብር ከፍለዋል፣ ለምን ነበር? በ2,745 ብር ጨምሯል።",
+             "look", "what: note | about: ልብስ", "ለልብስ መሆኑን ይዣለሁ፣ 1,850 ብር ነው።", "look", "what: total | side: out | about: ልብስ", "ለልብስ 1,850 ብር አውጥተዋል።")
+    c("ካለፈው ወር ጋር አወዳድርልኝ")
+    assert c.session.asking == "ናርዶስ ኃይሌ ንጉሤ"
+    c("ለልብስ ነው")
+    assert c.session.known.purposes == {"ናርዶስ ኃይሌ ንጉሤ": "ልብስ"} and not c.session.asking
+    assert "1,850" in c("ለልብስ ስንት አወጣሁ").text
+
+
+def test_two_people_with_one_name_are_both_named():
+    rows = [*ROWS, Transaction(TODAY, "out", Decimal(70), "transfer", "አበበ ለገሰ ቶላ")]
+    assert "አበበ ተስፋዬ ወልዴ / አበበ ለገሰ ቶላ" in look_up(Look("total", who="አበበ"), rows, TODAY).facts[0]
 
 
 def test_three_months():
@@ -77,7 +108,7 @@ def test_a_person_by_name_and_nothing_found():
 
 
 def test_every_look_gives_facts_in_every_period():
-    for rows in (ROWS, [], [Transaction(TODAY, "out", Decimal("10.50"), "food", "ሱቅ")]):
+    for rows in (ROWS, [], [Transaction(TODAY, "out", Decimal("10.50"), "payment", "ቶላ ዲባባ")]):
         for what in spending.WHATS:
             for side in ("", "in", "out"):
                 for kind in ("", *spending.KINDS):
@@ -93,17 +124,17 @@ def chat(*said):
 
 
 def test_the_model_explains_and_a_wrong_number_never_shows():
-    c = chat("look", "what: total | side: out | kind: food", "ለምግብ 3,250 ብር አውጥተዋል።", "look", "what: total | side: out | kind: food", "ለምግብ 4,000 ብር አውጥተዋል።")
-    assert c("ለምግብ ስንት አወጣሁ").text == "ለምግብ 3,250 ብር አውጥተዋል።"
+    c = chat("look", "what: total | side: out | kind: bill", "ለቢል 4,399 ብር ከፍለዋል።", "look", "what: total | side: out | kind: bill", "ለቢል 4,000 ብር ከፍለዋል።")
+    assert c("ለቢል ስንት ከፈልኩ").text == "ለቢል 4,399 ብር ከፍለዋል።"
     assert c.session.figures  # so its sound is never kept for other customers
-    wrong = c("ለምግብስ").text
-    assert "4,000" not in wrong and "3,250 ብር" in wrong
+    wrong = c("ለቢልስ").text
+    assert "4,000" not in wrong and "4,399 ብር" in wrong
 
 
 def test_the_list_is_on_the_screen():
     c = chat("look", "what: list | period: 3 months", "ዝርዝሩ ከታች ነው።")
     rows = to_json(c("የሦስት ወር ግብይቶቼን አሳየኝ"))["transactions"]
-    assert len(rows) > 50 and rows[0] == {"day": "ታኅሣሥ 22", "party": "የሰፈር ሱቅ", "side": "out", "amount": "890 ብር", "balance": ""}
+    assert len(rows) > 50 and rows[0] == {"day": "ታኅሣሥ 22", "party": "ሙሉጌታ አበራ ደምሴ", "type": "የነጋዴ ክፍያ", "reason": "", "side": "out", "amount": "890 ብር", "balance": ""}
 
 
 def test_the_bank_does_not_answer():
@@ -113,12 +144,12 @@ def test_the_bank_does_not_answer():
 
 
 def test_more_never_becomes_less():
-    c = chat("look", "what: compare | kind: transport", "ለታክሲ በ1,020 ብር ጨምሯል።", "look", "what: loans")
-    assert "በ1,020 ብር ቀንሷል" in c("ለታክሲ ካለፈው ወር ጨመርኩ?").text
-    c.model.said[:0] = ["look", "what: total | kind: transport", "ለታክሲ የወጣው 350 ብር ነው።"]  # the largest single one
-    assert "630 ብር" in c("ታክሲው ስንት ነው?").text
-    c.model.said[:0] = ["look", "what: review", "ለካፌ የሚያወጡትን በ1,000 ብር መቀነስ ይችላሉ።"]  # 1,000 is what it was, not what could be saved
-    assert "በ1,000 ብር" not in c("ምን ልቀንስ?").text
+    c = chat("look", "what: compare | side: out | who: ፈለቀ", "ለፈለቀ ጎዳና በ1,020 ብር ጨምሯል።", "look", "what: loans")
+    assert "በ1,020 ብር ቀንሷል" in c("ለፈለቀ ካለፈው ወር ጨመርኩ?").text
+    c.model.said[:0] = ["look", "what: total | period: this month | side: out | who: ፈለቀ", "ለፈለቀ የወጣው 350 ብር ነው።"]  # the largest single one
+    assert "630 ብር" in c("ለፈለቀ ስንት ነው?").text
+    c.model.said[:0] = ["look", "what: review", "ለዘነበች የሚከፍሉትን በ780 ብር መቀነስ ይችላሉ።"]  # 780 is what it was, not what could be saved
+    assert "በ780 ብር" not in c("ምን ልቀንስ?").text
     assert c("እዳ አለብኝ?").text == spending.NO_LOANS  # the model is not asked
 
 
@@ -137,7 +168,7 @@ def test_a_difference_that_the_entries_do_not_explain_is_said():
 
 def test_a_missing_sum_is_found_alone_or_with_its_charge_or_not_at_all():
     first = lambda amount: look_up(Look("balance", amount=amount), ROWS, TODAY, Decimal("18450.75")).facts[0]
-    assert "የሰፈር ሱቅ" in first("890") and "የማስተላለፊያ ክፍያ 12 ብር" in first("1012") and "አልተገኘም" in first("555")
+    assert "ሙሉጌታ አበራ ደምሴ" in first("890") and "የማስተላለፊያ ክፍያ 12 ብር" in first("1012") and "አልተገኘም" in first("555")
 
 
 def test_no_made_up_account_ever_goes_below_zero():
@@ -172,16 +203,21 @@ def test_until_the_next_salary():
 def test_rent_that_is_still_due_is_kept_aside():
     early = date(2026, 12, 10)  # 1 Tahsas: rent comes on the 2nd
     rows = made_up("selam", early, Decimal("9000"))
-    assert ("የቤት ኪራይ", Decimal(7500)) in planning.still_due(rows, early, planning.next_salary(rows, early))
+    assert ("ከበደ መንግሥቱ አያሌው", Decimal(7500)) in planning.still_due(rows, early, planning.next_salary(rows, early))
 
 
 def test_a_name_must_be_in_the_data_and_its_sum_must_be_its_own():
     found = look_up(Look("balance", amount="1012"), ROWS, TODAY, Decimal("18450.75"))
     wrong = lambda *names, told="", about="": named.wrong(list(names), found.facts, found.rows, told, about)
-    assert not wrong(("አልማዝ", "1,000"), ("የሰፈር ሱቅ", "890"), ("ሰፈር ሱቅ", ""))
+    assert not wrong(("አልማዝ", "1,000"), ("ሙሉጌታ አበራ ደምሴ", "890"), ("ሙሉጌታ", ""))
+    assert wrong(("ሱቅ", "890"))  # what kind of business it is stands nowhere
     assert wrong(("ጥሩ", "1,000")) == wrong(("አልማዛ", "")) == "a name that is not in the data"
-    assert wrong(("አልማዝ", "890")) == wrong(("ምግብ ቤት", "1,000")) == "a sum that is not this name's"
+    assert wrong(("አልማዝ", "890")) == wrong(("ዘነበች", "1,000")) == "a sum that is not this name's"
     assert not wrong(("እናትዎ", "500"), told="ለእናቴ 500 ብር") and wrong(("እህትዎ", "500"), told="ለእናቴ 500 ብር")
+    parties = tuple(t.party for t in ROWS)
+    groups = look_up(Look("groups"), ROWS, TODAY).facts
+    assert named.wrong([("በደ መንግሥቱ", "7,500")], groups, (), "", "", parties) and not named.wrong([("ከበደ መንግሥቱ", "7,500")], groups, (), "", "", parties)
+    assert named.broken("ለቤት ኪራይ በደ መንግሥቱ አያሌው 7,500 ብር", parties) and not named.broken("ለከበደ መንግሥቱ አያሌው 7,500 ብር፣ ለዘነበች እና ልጆቿ ኃ.የተ.የግ.ማ", parties)
     person = look_up(Look("total", who="አበበ"), ROWS, TODAY)
     assert look_up(Look("total", who="አበበስ"), ROWS, TODAY).main == person.main
     assert not named.wrong([("አበበ", "3,500")], person.facts, (), "", "አበበ")
@@ -191,3 +227,20 @@ def test_a_reply_with_a_wrong_name_is_never_shown():
     c = chat("look", "what: balance", "ትልቁ ወጪ ለጥሩ 1,000 ብር ነው።", "names: ጥሩ = 1,000")
     reply = c("ብሬ ቀንሷል፣ ለምን?")
     assert "ጥሩ" not in reply.text and "22,662.75" in reply.text and reply.transactions
+
+
+def test_a_record_with_only_a_beneficiary_is_enough():
+    bare = [Transaction(t.day, t.side, t.amount, "", t.party, t.balance) for t in ROWS]
+    assert "ናርዶስ ኃይሌ ንጉሤ፣ ከ0 ብር ወደ 1,850 ብር" in " ".join(look_up(Look("compare"), bare, TODAY).facts)
+    assert look_up(Look("review"), bare, TODAY).ask and "22,662.75" in " ".join(look_up(Look("balance"), bare, TODAY, Decimal("18450.75")).facts)
+    assert planning.next_salary(bare, TODAY) is None and planning.facts(planning.Plan(), bare, TODAY, Decimal(900))
+
+
+def test_one_sum_gives_its_beneficiary():
+    assert "ናርዶስ ኃይሌ ንጉሤ" in look_up(Look("total", side="in", amount="1850"), ROWS, TODAY, Decimal("18450.75")).facts[0]
+    assert "ጮራ ምሕንድስና" in " ".join(facts(what="total", side="in", kind="salary"))
+
+
+def test_an_answer_belongs_to_the_one_just_talked_about():
+    known, said = Known(), {"what": "note", "about": "አትክልት"}
+    assert spending.note(known, ROWS, said, "", "ፋጡማ") and known.purposes == {"ፋጡማ አህመድ ሁሴን": "አትክልት"}

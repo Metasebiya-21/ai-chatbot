@@ -5,12 +5,15 @@ in Amharic (Found.facts) to explain. If its words do not pass the check, the fac
 
 Months are Ethiopian. A month that is not over is compared with the same days of the month before, never with the whole of it.
 Money moved between the customer's own accounts is neither income nor spending.
+
+A bank record says who was paid and by which type of transaction, not what for. So everything is grouped by the registered name, and a
+purpose is only what the customer wrote as the reason or told in this chat (Known.purposes). It is never guessed from a name.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -18,16 +21,18 @@ from bank_assistant import named
 from bank_assistant.amharic import fold
 from bank_assistant.models import Transaction
 
-KINDS = {  # as the model writes it -> as the customer reads it
-    "food": "ምግብ", "cafe": "ካፌና ምግብ ቤት", "transport": "ትራንስፖርት", "rent": "የቤት ኪራይ", "phone": "ስልክና ኢንተርኔት", "utilities": "መብራትና ውሃ",
-    "shopping": "ልብስና ዕቃ", "people": "ለሰው የተላከ", "health": "ሕክምና", "school": "ትምህርት", "cash": "ጥሬ ገንዘብ", "fees": "የባንክ ክፍያ",
-    "salary": "ደሞዝ", "received": "ከሰው የተላከ", "other": "ሌላ"}
-ASKED = tuple(k for k in KINDS if k != "other")  # nobody asks for "other"; a model that writes it means no kind at all
+KINDS = {  # the bank's types of transaction, as the model writes them -> as the customer reads them
+    "transfer": "የሂሳብ ዝውውር", "payment": "የነጋዴ ክፍያ", "bill": "የቢል ክፍያ", "airtime": "የአየር ሰዓት", "cash": "ከኤቲኤም የወጣ ጥሬ ገንዘብ",
+    "fees": "የባንክ ክፍያ", "salary": "ደሞዝ"}
+ASKED = tuple(KINDS)
+NAMELESS = "ስም ያልተመዘገበበት"
 OWN = "own"  # between the customer's own accounts
-FREE = ("cafe", "shopping", "transport", "phone", "food")  # where most people can choose to spend less; rent, school and health are not
+TYPES = {**KINDS, OWN: "ወደ ሌላ ሂሳቤ"}
+EMPTY = frozenset(map(fold, ("ወጪ", "ገቢ", "ብር", "ገንዘብ", "ክፍያ", "ግብይት")))  # money itself is no purpose
+CHOSEN = ("transfer", "payment", "")  # paid to somebody by the customer's own choice: here it may matter what it was for
 MONTHS = ("መስከረም", "ጥቅምት", "ኅዳር", "ታኅሣሥ", "ጥር", "የካቲት", "መጋቢት", "ሚያዝያ", "ግንቦት", "ሰኔ", "ሐምሌ", "ነሐሴ", "ጳጉሜን")
 PERIODS = ("today", "yesterday", "this week", "last week", "this month", "last month", "3 months")
-WHATS = ("list", "total", "groups", "compare", "review", "loans", "balance")
+WHATS = ("list", "total", "groups", "compare", "review", "loans", "balance", "note")
 FIRST = date(2023, 9, 12).toordinal() - 1  # 1 Meskerem 2016, the first year of a round of four
 NO_LOANS = "ስለ ብድር ወይም ዕዳ መረጃ እዚህ አይታየኝም።"
 MOST = 200  # rows on the screen
@@ -40,6 +45,7 @@ class Look:
     month: str = ""
     side: str = ""
     kind: str = ""
+    about: str = ""  # what the money was for, in the customer's own word
     who: str = ""
     amount: str = ""  # digits: the sum that is missing, as the customer says
     sort: str = ""
@@ -50,6 +56,14 @@ class Found:
     facts: tuple[str, ...]
     rows: tuple[Transaction, ...] = ()  # shown on the screen as a list
     main: tuple[str, ...] = ()  # the sums that answer the question: a reply without any of them is not shown
+    ask: str = ""  # whose payment the customer is asked about
+
+
+@dataclass
+class Known:
+    """What this chat knows beyond the bank's record."""
+    purposes: dict[str, str] = field(default_factory=dict)  # registered name -> what the customer said it was for
+    asked: set[str] = field(default_factory=set)  # nobody is asked twice about the same name
 
 
 # ---------- the Ethiopian calendar ----------
@@ -142,10 +156,20 @@ def _sum(rows: list[Transaction]) -> Decimal:
     return sum((t.amount for t in rows), Decimal(0))
 
 
-def _by_kind(rows: list[Transaction]) -> dict[str, Decimal]:
+def title(t: Transaction) -> str:
+    """The name in the bank's record. Cash and charges have none: then the type of transaction."""
+    return t.party or (t.reason if t.kind == "fees" and t.reason else TYPES.get(t.kind, NAMELESS))
+
+
+def purpose(t: Transaction, known: Known) -> str:
+    return known.purposes.get(t.party, "") or (t.reason if t.kind != "fees" else "")
+
+
+def _by_name(rows: list[Transaction], known: Known) -> dict[str, Decimal]:
     sums: dict[str, Decimal] = defaultdict(Decimal)
     for t in rows:
-        sums[t.kind] += t.amount
+        why = purpose(t, known)
+        sums[title(t) + (f" «{why}»" if why else "")] += t.amount
     return dict(sorted(sums.items(), key=lambda kv: -kv[1]))
 
 
@@ -154,7 +178,7 @@ def _change(now: Decimal, before: Decimal) -> str:
 
 
 def _line(t: Transaction) -> str:
-    return f"{said_day(t.day)}፣ {t.party}፣ {birr(t.amount)} {'ገቢ' if t.side == 'in' else 'ወጪ'}"
+    return f"{said_day(t.day)}፣ {title(t)}፣ {birr(t.amount)} {'ገቢ' if t.side == 'in' else 'ወጪ'}" + (f"፣ ምክንያት «{t.reason}»" if t.reason and t.kind != "fees" else "")
 
 
 def _named(t: Transaction, who: str) -> bool:
@@ -163,47 +187,79 @@ def _named(t: Transaction, who: str) -> bool:
     return all(any(w == p or len(w) > 2 and (w[1:] == p or len(p) > 2 and w[:-1] == p[:-1]) for p in party) or named.known(w, t.party) for w in fold(who).split())
 
 
-def look_up(look: Look, rows: list[Transaction], today: date, available: Decimal | None = None) -> Found:
+def _people(rows: list[Transaction], who: str) -> list[str]:
+    """The registered names that fit what the customer said. Their own name first: a father's name only when nobody is called so."""
+    parties = list(dict.fromkeys(t.party for t in rows if t.party and t.kind != OWN and _named(t, who)))
+    first = [p for p in parties if named.known(fold(who).split()[0], p.split()[0])]
+    return first or parties
+
+
+def _ask(rows: list[Transaction], known: Known, names: list[str]) -> tuple[tuple[str, ...], str]:
+    """The first of these names whose payment nobody has explained yet, as a question for the model to ask."""
+    for name in names:
+        if name not in known.asked and any(t.party == name and t.kind in CHOSEN and t.side == "out" and not purpose(t, known) for t in rows):
+            return (f"ገና ያልተነገረ፦ ለ{name} የተከፈለው ለምን እንደነበር",), name
+    return (), ""
+
+
+def look_up(look: Look, rows: list[Transaction], today: date, available: Decimal | None = None, known: Known | None = None) -> Found:
     """rows: oldest first. available: what the account holds now."""
+    known = known or Known()
     if look.what == "loans":
         return Found((NO_LOANS,))
+    if fold(look.about) in EMPTY:
+        look = replace(look, about="")
+    if look.amount and look.what in ("list", "total"):
+        look = replace(look, what="balance")  # one sum: the entry that fits it, with its name
     if look.what == "balance":
         return _balance(look, rows, today, available)
-    if look.who and not look.period and not look.month:
+    if look.what == "note":
+        look = replace(look, what="total", about="", kind="", side="" if look.who else "out")
+    if look.who and look.what != "compare" and not look.period and not look.month:
         look = replace(look, period="3 months")  # "how much have I sent her so far": one month would hide the rest
     span, before = spans(look, today)
     real = [t for t in rows if t.kind != OWN]
     if look.what == "review":
-        return _review(real, today) if look.period != "last month" and look.month in ("", said_month(today)) else _groups(real, span, before)
-    side = look.side or ("out" if look.sort and not look.kind and not look.who else "in" if look.kind in ("salary", "received") else "out" if look.kind else "")
+        return _review(real, today, known) if look.period != "last month" and look.month in ("", said_month(today)) else _groups(real, span, known)
+    side = look.side or ("out" if look.sort and not look.kind and not look.who else "in" if look.kind == "salary" else "out" if look.kind in ("payment", "bill", "airtime", "cash", "fees") or look.about else "")
+    people = _people(rows, look.who) if look.who else []
+    people = people or [p for p, why in known.purposes.items() if look.who and named.known(fold(look.who), why)]  # "my mother", once they said who that is
 
     def wanted(t: Transaction) -> bool:
-        return (not side or t.side == side) and (not look.kind or t.kind == look.kind) and (not look.who or _named(t, look.who))
-    what = f"{'ከ' if side == 'in' else 'ለ' if side == 'out' else ''}{look.who} " if look.who else f"{KINDS[look.kind]} " if look.kind else ""
+        return (not side or t.side == side) and (not look.kind or t.kind == look.kind) and (not look.who or t.party in people) and (not look.about or _about(t, look.about, known))
+    what = f"{'ከ' if side == 'in' else 'ለ' if side == 'out' else ''}{people[0] if len(people) == 1 else look.who} " if look.who else f"{KINDS[look.kind]} " if look.kind else f"«{look.about}» የሚል ስም ወይም ምክንያት ያለው " if look.about else ""
     chosen = [t for t in (rows if look.what == "list" and not look.kind else real) if span.holds(t) and wanted(t)]
-    if look.who and not any(_named(t, look.who) for t in rows):
+    if look.about and not any(_about(t, look.about, known) for t in real):
+        return _unknown(look.about, real, span, known)
+    if look.who and not people:
         return Found((f"በ«{look.who}» ስም የተመዘገበ ግብይት አልተገኘም", "በባንኩ የተመዘገበውን ስም መጠየቅ ያስፈልጋል"))
     if not chosen and look.what != "compare":
         return Found(_nothing(look, real, span, wanted, what, today))
     chosen.sort(key=lambda t: (t.amount if look.sort == "largest" else t.day, t.day), reverse=True)
     if look.what == "groups":
-        return _groups([t for t in real if wanted(t)], span, before, side or "out")
+        return _groups([t for t in real if wanted(t)], span, known, side or "out")
     if look.what == "compare":
-        return _compare([t for t in real if wanted(t)], span, before, side or "out", what, today)
+        return _compare([t for t in real if wanted(t)], span, before, side or "out", what, today, known)
     facts, main = [], []
+    if len(people) > 1:
+        facts.append(f"በዚህ ስም በባንኩ ያሉት፦ {' / '.join(people)}")
     money = [t for t in chosen if t.kind != OWN]
     for s, word in (("out", "የወጣ"), ("in", "የገባ")):
         part = [t for t in money if t.side == s]
-        if side == s or not side and (part or not look.who and not look.kind):
+        if side == s or not side and (part or not look.who and not look.kind and not look.about):
             facts.append(f"{span.name} {what}{word}፦ {birr(_sum(part))}፣ {len(part)} ጊዜ")
             main.append(_sum(part))
-    if not side and not look.who and not look.kind:
+    if not side and not look.who and not look.kind and not look.about:
         kept = _sum([t for t in money if t.side == "in"]) - _sum([t for t in money if t.side == "out"])
         main.append(abs(kept))
         facts.append(f"ከገቢው የተረፈ፦ {birr(kept)}" if kept >= 0 else f"ወጪው ከገቢው በ{birr(-kept)} ይበልጣል")
+    if look.about and any(span.holds(t) and t.side == side and t.kind in CHOSEN and not purpose(t, known) and not _about(t, look.about, known) for t in real):
+        facts.append("ለምን እንደነበሩ መዝገቡ የማያሳያቸው ሌሎች ክፍያዎችም አሉ")
     if before and look.what == "total" and side:
         then = _sum([t for t in real if before.holds(t) and wanted(t)])
         facts.append(f"{before.name}፦ {birr(then)}፣ ስለዚህ {_change(_sum(money), then)}")
+    if len(chosen) == 1 and look.what != "list":
+        facts.append(f"ግብይቱ፦ {_line(chosen[0])}")
     if len(chosen) > 1:
         largest = sorted(money or chosen, key=lambda t: -t.amount)[: 3 if look.sort else 1]
         facts.append(f"{'ትልልቆቹ' if len(largest) > 1 else 'ትልቁ'}፦ {' / '.join(map(_line, largest))}")
@@ -222,20 +278,51 @@ def _nothing(look: Look, real: list[Transaction], span: Span, wanted, what: str,
     return tuple(facts)
 
 
-def _groups(real: list[Transaction], span: Span, before: Span | None, side: str = "out") -> Found:
+def note(known: Known, rows: list[Transaction], said: dict[str, str], asking: str, before: str = "") -> tuple[str, ...]:
+    """Keeps what the customer told about a payment, for this chat. before: who the last look-up was about. said gets the registered name it is about."""
+    people = _people(rows, said["who"]) if said.get("who") else []
+    people = people or ([asking] if asking else _people(rows, before) if before else [])  # "there", "to him": the one just asked or talked about
+    why = said.get("about", "")
+    if len(people) != 1 or not why:
+        if len(people) != 1:
+            said.update(what="list", side="out")
+        return ("ገና ያልተነገረ፦ ስለየትኛው ተቀባይ እንደሆነ",) if why else ()
+    known.purposes[people[0]] = why
+    said["who"] = people[0]
+    said.setdefault("period", "this month")
+    return (f"ተይዟል፦ ለ{people[0]} የሚከፈለው «{why}» ነው",)
+
+
+def _about(t: Transaction, word: str, known: Known) -> bool:
+    """Does the customer's word stand in the registered name, the written reason or what they told about this payment?"""
+    text = f"{t.party} {t.reason} {known.purposes.get(t.party, '')}"
+    return all(named.known(w, text) for w in fold(word).split())
+
+
+def _unknown(word: str, real: list[Transaction], span: Span, known: Known) -> Found:
+    """The bank's record does not say what was food or a taxi. The customer does, and it is kept for the rest of the chat."""
+    open_ = [t for t in real if span.holds(t) and t.side == "out" and t.party and not purpose(t, known)]
+    facts = [f"«{word}» የሚል ስም ወይም ምክንያት ያለው ክፍያ አልተገኘም", "በባንኩ መዝገብ ላይ ያለው የተቀባዩ ስም ነው፣ ክፍያው ለምን እንደነበር አይታይም"]
+    if open_:
+        facts += ["ምክንያታቸው ያልታወቀ ትልልቅ ክፍያዎች፦ " + " / ".join(f"{k}፣ {birr(v)}" for k, v in list(_by_name(open_, known).items())[:3]), f"ገና ያልተነገረ፦ ከእነዚህ ለ{word} የተከፈለው የትኛው እንደሆነ"]
+    return Found(tuple(facts), tuple(sorted(open_, key=lambda t: t.day, reverse=True)[:MOST]))
+
+
+def _groups(real: list[Transaction], span: Span, known: Known, side: str = "out") -> Found:
     rows = [t for t in real if span.holds(t) and t.side == side]
     total = _sum(rows)
     if not rows:
         return Found((f"{span.name} {'የወጣ' if side == 'out' else 'የገባ'} ገንዘብ አልተገኘም",))
     facts = [f"{span.name} በጠቅላላ {'የወጣ' if side == 'out' else 'የገባ'}፦ {birr(total)}"]
-    sums = _by_kind(rows)
-    facts += [f"{KINDS[k]}፦ {birr(v)}፣ ከጠቅላላው {v * 100 / total:.0f}%" for k, v in list(sums.items())[:6]]
-    if len(sums) > 6:
-        facts.append(f"ሌሎች፦ {birr(sum(list(sums.values())[6:], Decimal(0)))}")
-    return Found(tuple(facts))
+    sums = _by_name(rows, known)
+    facts += [f"{k}፦ {birr(v)}፣ ከጠቅላላው {v * 100 / total:.0f}%" for k, v in list(sums.items())[:5]]
+    if len(sums) > 5:
+        facts.append(f"ሌሎች፦ {birr(sum(list(sums.values())[5:], Decimal(0)))}")
+    ask, name = _ask(rows, known, list(sums)) if side == "out" else ((), "")
+    return Found((*facts, *ask), ask=name)
 
 
-def _compare(real: list[Transaction], span: Span, before: Span | None, side: str, what: str, today: date) -> Found:
+def _compare(real: list[Transaction], span: Span, before: Span | None, side: str, what: str, today: date, known: Known) -> Found:
     real = [t for t in real if t.side == side]
     word = "የወጣ" if side == "out" else "የገባ"
     if not before:  # the last three whole months, one by one
@@ -247,12 +334,13 @@ def _compare(real: list[Transaction], span: Span, before: Span | None, side: str
     now, then = [t for t in real if span.holds(t)], [t for t in real if before.holds(t)]
     facts = [f"{span.name} {what}{word}፦ {birr(_sum(now))}", f"{before.name} ({said_day(before.first)} እስከ {said_day(before.last)})፦ {birr(_sum(then))}"
              if "(" not in before.name else f"{before.name}፦ {birr(_sum(then))}", f"{word} ገንዘብ {_change(_sum(now), _sum(then))}"]
-    a, b = _by_kind(now), _by_kind(then)
+    a, b = _by_name(now, known), _by_name(then, known)
     moved = sorted(((a.get(k, Decimal(0)) - b.get(k, Decimal(0)), k) for k in {*a, *b}), key=lambda x: -abs(x[0]))
     if len(moved) > 1:
-        for up, title in ((True, "በብዛት የጨመረው"), (False, "በብዛት የቀነሰው")):
-            facts += [f"{title}፦ {KINDS[k]}፣ ከ{birr(b.get(k, Decimal(0)))} ወደ {birr(a.get(k, Decimal(0)))}" for d, k in [x for x in moved if (x[0] > 0) == up and x[0]][:2]]
-    return Found(tuple(facts), main=_amounts([_sum(now), abs(_sum(now) - _sum(then))]))
+        for up, head in ((True, "በብዛት የጨመረው"), (False, "በብዛት የቀነሰው")):
+            facts += [f"{head}፦ {k}፣ ከ{birr(b.get(k, Decimal(0)))} ወደ {birr(a.get(k, Decimal(0)))}" for d, k in [x for x in moved if (x[0] > 0) == up and x[0]][:2]]
+    ask, name = _ask(now, known, [k for d, k in moved if d > 0][:2]) if side == "out" else ((), "")
+    return Found((*facts, *ask), main=_amounts([_sum(now), abs(_sum(now) - _sum(then))]), ask=name)
 
 
 def _balance(look: Look, rows: list[Transaction], today: date, available: Decimal | None) -> Found:
@@ -274,7 +362,7 @@ def _balance(look: Look, rows: list[Transaction], today: date, available: Decima
         money = now - (start + _sum(came) - _sum(went))
     facts.append(f"ከዚያ ወዲህ የገባ፦ {birr(_sum(came))}፣ የወጣ፦ {birr(_sum(went))}")
     if fees := [t for t in went if t.kind == "fees"]:
-        facts.append(f"ከወጣው ውስጥ የባንክ ክፍያ፦ {birr(_sum(fees))} ({'፣ '.join(f'{t.party} {birr(t.amount)}' for t in fees[-4:])})")
+        facts.append(f"ከወጣው ውስጥ የባንክ ክፍያ፦ {birr(_sum(fees))} ({'፣ '.join(f'{title(t)} {birr(t.amount)}' for t in fees[-4:])})")
     if now is not None:
         facts.append(f"አሁን ያለው ቀሪ፦ {birr(now)}")
     if len(shown) <= 4:
@@ -293,31 +381,35 @@ def _claimed(amount: Decimal, rows: list[Transaction], since: date) -> str:
             return f"{birr(amount)} የሚገጥመው፦ {_line(t)}"
         for fee in out:
             if t.kind != "fees" == fee.kind and fee.day == t.day and t.amount + fee.amount == amount:
-                return f"{birr(amount)} የሚገጥመው፦ {_line(t)} እና {fee.party} {birr(fee.amount)}"
+                return f"{birr(amount)} የሚገጥመው፦ {_line(t)} እና {title(fee)} {birr(fee.amount)}"
     return f"{birr(amount)} የሚገጥም ግብይት አልተገኘም፣ በባንኩ ሠራተኛ መጣራት አለበት"
 
 
-def _review(real: list[Transaction], today: date) -> Found:
+def _review(real: list[Transaction], today: date, known: Known) -> Found:
     """Feedback needs a judgement that can be checked, so code picks what stands out and what it would save."""
     span, before = spans(Look(), today)
     rows, old = [t for t in real if span.holds(t)], [t for t in real if before.holds(t)]
     out, came = [t for t in rows if t.side == "out"], _sum([t for t in rows if t.side == "in"])
     if not out:
-        return _groups(real, span, before)
+        return _groups(real, span, known)
     spent, then = _sum(out), _sum([t for t in old if t.side == "out"])
-    facts = [f"{span.name} የገባ፦ {birr(came)}፣ የወጣ፦ {birr(spent)}፣ " + (f"የተረፈ፦ {birr(came - spent)}" if came >= spent else f"ወጪው ከገቢው በ{birr(spent - came)} ይበልጣል"),
+    facts = [f"{span.name} የገባ፦ {birr(came)}፣ የወጣ፦ {birr(spent)}፣ " + (f"ከወሩ ገቢ ገና ያልወጣ፦ {birr(came - spent)}" if came >= spent else f"ወጪው ከገቢው በ{birr(spent - came)} ይበልጣል"),
              f"ካለፈው ወር ተመሳሳይ ቀናት ({birr(then)}) ጋር ሲነጻጸር ወጪው {_change(spent, then)}"]
-    now, was = _by_kind(out), _by_kind([t for t in old if t.side == "out"])
-    change = {k: now.get(k, Decimal(0)) - was[k] for k in FREE if k in was}  # in both months: one new coat is no habit
+    free = lambda rows: _by_name([t for t in rows if t.side == "out" and t.kind in CHOSEN], known)
+    now, was = free(out), free(old)
+    change = {k: now[k] - was[k] for k in now if k in was}  # paid in both months: one new coat is no habit
+    name = ""
     if change and (fall := min(change.values())) < 0:
         k = min(change, key=change.__getitem__)
-        facts.append(f"ጥሩ ጎን፦ {KINDS[k]} በ{birr(-fall)} ቀንሷል")
+        facts.append(f"ጥሩ ጎን፦ ለ{k} የተከፈለው በ{birr(-fall)} ቀንሷል")
     elif came > spent:
         facts.append(f"ጥሩ ጎን፦ ከገቢው {birr(came - spent)} ተርፏል")
     if change and (rise := max(change.values())) > 0:
         k = max(change, key=change.__getitem__)
-        facts.append(f"ትኩረት የሚፈልግ፦ {KINDS[k]} ከ{birr(was[k])} ወደ {birr(now[k])} ጨምሯል")
-        facts.append(f"ሊሞከር የሚችል፦ {KINDS[k]} ወደ ባለፈው ወር መጠን ቢመለስ {birr(rise)} ይተርፋል")
-    k, v = next(iter(now.items()))
-    facts.append(f"ትልቁ ወጪ፦ {KINDS[k]} {birr(v)}")
-    return Found(tuple(facts))
+        facts.append(f"ትኩረት የሚፈልግ፦ ለ{k} የተከፈለው ከ{birr(was[k])} ወደ {birr(now[k])} ጨምሯል")
+        ask, name = _ask(out, known, [k])
+        # Whether less is possible depends on what it is for, so first that is asked.
+        facts += ask or [f"ሊሞከር የሚችል፦ ለ{k} የሚከፈለው ወደ ባለፈው ወር መጠን ቢመለስ {birr(rise)} ይተርፋል"]
+    k, v = next(iter(_by_name(out, known).items()))
+    facts.insert(2, f"ትልቁ ወጪ፦ {k} {birr(v)}")
+    return Found(tuple(facts), ask=name)

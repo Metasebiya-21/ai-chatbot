@@ -82,9 +82,10 @@ class Transaction:
     day: date
     side: str  # "in" or "out"
     amount: Decimal
-    kind: str  # a key of spending.KINDS, or spending.OWN. The bank's system has to give it
-    party: str  # the person, shop or service at the other end. Never an account number
+    kind: str  # the type of transaction, a key of spending.KINDS or spending.OWN, as the bank recorded it. Empty if the record has none. Never what the money was for
+    party: str  # the registered name of the person or business at the other end, as the bank has it. Empty for cash and charges. Never an account number
     balance: Decimal | None = None  # what was in the account right after it, as the bank recorded it
+    reason: str = ""  # what the customer wrote as the reason, or what the bank names a charge
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,8 @@ class Session:
     notes: Notes = field(default_factory=Notes)  # what the customer told about themselves
     numbers: list[str] = field(default_factory=list)  # the last account and phone numbers given in this chat
     looked: tuple[str, str] | None = None  # the last question about transactions, and how it was read
+    known: Any = None  # what the customer said about payments: who somebody is, what it was for (spending.Known)
+    asking: str = ""  # whose payment the last reply asked about
     plan: Any = None  # the budget that is being planned (planning.Plan)
     figures: bool = False  # the customer's own transactions are in this chat, so no reply of it may be cached for others
     explaining: bool = False  # the last reply explained the knowledge base, so a short message goes on with it
