@@ -41,7 +41,7 @@ Open: shop, basket: ምንጣፍ
 Message: ለጫልቱ ሁለት መቶ ብር ላክ
 feeling: none | wants: send"""
 
-GRAMMAR = r'''root ::= "what: " (%s) (" | pick: " [1-3] (", " [1-3]){0,2})? (" | item: " [ሀ-ፚA-Z0-9] [^|\n?]{0,40})? (" | kind: " (%s))? (" | for: " (%s))? (" | most: " [^|\n?]{1,30})? (" | count: " [1-9] [0-9]{0,2})? (" | size: " [0-9SMLX]{1,3})? (" | colour: " [ሀ-ፚ]{1,10})? (" | cheapest")? (" | way: " ("delivery" | "pickup"))? "\n"?
+GRAMMAR = r'''root ::= "what: " (%s) (" | pick: " [1-3] (", " [1-3]){0,2})? (" | item: " [ሀ-ፚA-Z0-9] [^|\n?]{0,40})? (" | maybe: " [ሀ-ፚA-Z0-9] [^|\n?]{0,40})? (" | kind: " (%s))? (" | for: " (%s))? (" | most: " [^|\n?]{1,30})? (" | count: " [1-9] [0-9]{0,2})? (" | size: " [0-9SMLX]{1,3})? (" | colour: " [ሀ-ፚ]{1,10})? (" | cheapest")? (" | way: " ("delivery" | "pickup"))? "\n"?
 ''' % tuple(" | ".join(f'"{x}"' for x in xs) for xs in (WHATS, KINDS, WHOM))
 
 READ = """A customer talks, in Amharic, to the assistant of an app about its shop. Write what to do in the shop, on one line. The words come from speech recognition and may be misspelt or English words in Amharic letters.
@@ -61,6 +61,7 @@ cancel order = they no longer want what they already ordered
 Then only what the customer said:
 pick: the number of the thing under Shown that they mean: "the second", "the cheaper one", "the black one", "it", "both"
 item: the thing they name, with the words that tell it apart, without the endings ውን, ው, ዬ: ስልክ, የስፖርት ጫማ. Several with a comma. Not with pick, and never a wish such as "something nice"
+maybe: only when they tell a need and name no thing: one to three things a shop has that would really help with it. Not with item or pick
 kind: where such a thing belongs, when they look for something
 for: who will use it, when they say so: woman, man, girl, boy, baby
 most: the most they want to pay, in their own words
@@ -81,6 +82,8 @@ Message: ሳሙናና ፎጣ ስንት ስንት ነው
 what: find | item: ሳሙና, ፎጣ | kind: home
 Message: አያቴን የሚያስደስት ነገር ፈልግልኝ፣ ሴት ናቸው
 what: find | for: woman
+Message: ማታ ማታ ክፍሌ ጨለማ ነው፣ ማንበብ አልቻልኩም
+what: find | maybe: መብራት, አምፖል | kind: home
 Message: ርካሹ ወንበር ስንት ነው
 what: find | item: ወንበር | kind: home | cheapest
 Before: ጥሩ ምንጣፍ አላችሁ => what: find | item: ምንጣፍ | kind: home

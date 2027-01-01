@@ -77,6 +77,7 @@ class Look:
     cheapest: bool = False
     way: str = ""
     said: str = ""  # the whole message: between things that fit equally well, its words decide
+    maybe: str = ""  # nobody named these: what the model thinks would help with the need they told
 
 
 @dataclass
@@ -247,11 +248,16 @@ def look_up(look: Look, visit: Visit, products: list[Product], orders: list[Orde
 
 
 def _find(look: Look, visit: Visit, products: list[Product]) -> Found:
-    if not (look.item or look.kind or look.whom or look.most or look.colour or look.cheapest):  # only looking around
+    if not (look.item or look.maybe or look.kind or look.whom or look.most or look.colour or look.cheapest):  # only looking around
         less = [p for p in products if p.was and p.stock][:SHOWN]
         visit.shown = less
         return Found((f"በሱቁ ያሉት ዓይነቶች፦ {'፣ '.join(KINDS.values())}", "አሁን ዋጋቸው የቀነሰ፦", *map(product_line, less)), tuple(less))
-    here, missing = search(products, look)
+    here = []
+    if look.maybe and not look.item:
+        here, missing = search(products, replace(look, item=look.maybe, kind=""))
+        missing = "" if here else missing
+    if not here:
+        here, missing = search(products, look)
     visit.shown, visit.focus = here[:SHOWN] or visit.shown, None
     if not here:
         return Found((*(missing.split("; ") if missing else ["የሚስማማ ዕቃ አልተገኘም"]), f"በሱቁ ያሉት ዓይነቶች፦ {'፣ '.join(KINDS.values())}"))

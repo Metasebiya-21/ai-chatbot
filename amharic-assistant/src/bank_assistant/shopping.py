@@ -129,7 +129,7 @@ class Shopping:
             items = [details(visit.last[1]).get("item", "")]  # "cancel it", right after a question about one order
         return shop.Look(said.get("what", "find"), ", ".join(items), said.get("kind", ""), said.get("for", ""), Decimal(amounts.pop()) if len(amounts) == 1 else None,
                          int(said["count"]) if said.get("count", "0") != "0" else None, size, colour if fold(colour)[:2] in fold(text) else "",
-                         tuple(int(n) for n in re.findall(r"\d", said.get("pick", ""))), "cheapest" in said, said.get("way", ""), text)
+                         tuple(int(n) for n in re.findall(r"\d", said.get("pick", ""))), "cheapest" in said, said.get("way", ""), text, "" if items or "pick" in said else said.get("maybe", ""))
 
     def _said(self, text: str) -> set[int]:
         """Every number in these words. Small ones in words are only read next to "birr"."""
