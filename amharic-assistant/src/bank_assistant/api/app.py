@@ -363,7 +363,7 @@ def _default_app() -> FastAPI:
         # The model understands first (understand.py). Without this switch everything stays as it was.
         from bank_assistant.adapters.mind import Mind
         from bank_assistant.understand import Understanding
-        mind = Mind(talker, assistant.documents, assistant.names, Path(prompt).read_text(encoding="utf-8"), float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")))
+        mind = Mind(talker, assistant.documents, assistant.names, Path(prompt).read_text(encoding="utf-8"), float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")), int(os.getenv("ASSISTANT_MIND_ADDON", "0")))
         assistant = Understanding(mind, talker, assistant)
         return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, adviser) if m])
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,

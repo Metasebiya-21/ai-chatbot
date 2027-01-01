@@ -57,21 +57,22 @@ class Meant:
 
 
 class Mind(Oracle):
-    def __init__(self, model, documents: list[Document], names: Names | None, prompt: str, strength: float = 0.0) -> None:
-        """strength: of the trained add-on for this call. 0 is the plain model."""
+    def __init__(self, model, documents: list[Document], names: Names | None, prompt: str, strength: float = 0.0, addon: int = 0) -> None:
+        """strength: of the trained add-on for this call. 0 is the plain model. addon: which one, in the order llama-server loaded them."""
         super().__init__(model, documents, names)
         pages = "\n".join(f"[{i}] {d.title}፦ {d.text}" for i, d in enumerate(self._pages, 1))
         self._system = prompt.replace("{names}", f" {names.all()}" if names else "").replace("{pages}", pages)
         self._strength = strength
+        self._lora = [{"id": addon, "scale": strength}]
         self._kept = ""
         self._held: list[dict[str, str]] = []  # the chat that stands behind the pages in the slot
         self._closest = Bm25Retriever(self._pages)
 
     def warm_up(self) -> None:
         # The name covers the whole text: a copy that was loaded from the disk cannot be cut and continued with other instructions.
-        key = f"{self._model.model_id}{self._strength}{self._system}"
+        key = f"{self._model.model_id}{self._lora}{self._system}"
         name = f"mind-{hashlib.sha256(key.encode()).hexdigest()[:16]}.bin"
-        self._model.complete([{"role": "user", "content": "ሰላም"}], 1, self._strength, SLOT)  # sets the add-on first, or the slot is emptied
+        self._model.complete([{"role": "user", "content": "ሰላም"}], 1, self._strength, SLOT, lora=self._lora)  # sets the add-on first, or the slot is emptied
         loaded = self._model.slot(SLOT, "restore", name, READ)
         self._say([{"role": "user", "content": "ሰላም"}], 1)
         if loaded or self._model.slot(SLOT, "save", name, READ):
@@ -112,7 +113,7 @@ class Mind(Oracle):
         return Meant(want if want in WANTS else "again", details, reply, pages, facts, line)
 
     def _say(self, messages: list[dict[str, str]], max_tokens: int = 240) -> str:
-        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR)
+        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR, lora=self._lora)
 
 
 def shorten(chat: list[dict[str, str]]) -> None:

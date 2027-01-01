@@ -25,7 +25,7 @@ class Model:
     def __init__(self, *said):
         self.said, self.asked = list(said), []
 
-    def complete(self, messages, max_tokens, scale, slot, grammar):
+    def complete(self, messages, max_tokens, scale, slot, grammar, lora):
         assert grammar == GRAMMAR
         self.asked.append(messages)
         return self.said.pop(0)
