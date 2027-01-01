@@ -9,6 +9,7 @@ Release 1 reads and never writes. Requests that change money or cards are recogn
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import time
 from dataclasses import replace
@@ -177,10 +178,9 @@ class Assistant:
         reply.trace = trace.steps
         self._audit.record({
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],  # the id itself opens the session
-            "text": mask(text[:MAX_CHARS]), "reply": reply.kind.value,
+            "reply": reply.kind.value,
             "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
-            "accounts_shown": [a.masked for a in reply.accounts],  # which accounts, never how much
-            "ms": round((time.perf_counter() - start) * 1000, 1), "trace": trace.steps,
+            "accounts_shown": len(reply.accounts), "ms": round((time.perf_counter() - start) * 1000, 1), **anonymous(text, trace.steps),
         })
         return reply
 
@@ -923,3 +923,16 @@ def _choices(documents: tuple[Document, ...]) -> tuple[Option, ...]:
 
 def numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+(?:[.:]\d+)?", re.sub(r"(?<=\d),(?=\d{3})", "", text)))
+
+
+# What may be logged of a step. A new detail is not logged until it is named here, and never one with somebody's words, a name or a sum in it.
+LOGGED = frozenset(("step", "ms", "want", "details", "pages", "kind", "asked", "asked_for", "again", "known", "unclear", "found", "result", "route", "guess",
+                    "confidence", "verdict", "picked", "check", "follow_up", "entry_id", "grader_a", "grader_b", "used_entry_text"))
+
+
+def anonymous(text: str, steps: list[dict]) -> dict:
+    """What the log keeps of a message: what was decided and how long it took, never the customer's or the model's words, a name or a sum.
+    ASSISTANT_AUDIT_WORDS=on keeps the masked words as well: only for tests with made-up customers."""
+    if os.getenv("ASSISTANT_AUDIT_WORDS", "off").strip().lower() == "on":
+        return {"text": mask(text[:MAX_CHARS]), "trace": steps}
+    return {"trace": [{k: v for k, v in s.items() if k in LOGGED and not re.search(r"[ሀ-፿]", str(v))} for s in steps]}

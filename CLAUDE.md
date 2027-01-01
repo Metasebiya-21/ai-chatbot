@@ -77,6 +77,8 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_NAMES` | JSON file with what the bank and its app are called and how people say it (`names.py`). They become "this bank" and "the app" in a message, and the assistant says them when asked who it is. It can also name another product of the bank, such as a wallet: questions about that are only answered from documents that name it. `run.sh` uses `private/names.json`. Real names stay out of this repository |
 | `ASSISTANT_BANKS` | JSON file with the other banks, how people say their names, and how many digits their account numbers usually have (`banks.py`). An empty `digits` means not certain, and then the length is not checked. `run.sh` uses `private/banks.json` |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
+| `ASSISTANT_AUDIT_WORDS` | `on` or `off` (default). The log holds what was decided and how long it took, and no words, names or sums. `on` adds the masked words: only for tests with made-up customers |
+| `ASSISTANT_UNDERSTAND` | `on` or `off` (default). The model understands each message first (`understand.py`, `adapters/mind.py`, `notes.py`) and the rules below do not run. Needs `ASSISTANT_MIND_PROMPT` (the private instructions), `ASSISTANT_MIND_STRENGTH` and `ASSISTANT_MIND_ADDON` (which add-on, counted from 0) |
 
 ### How it decides
 
@@ -210,7 +212,8 @@ are read aloud from clips recorded in `demo/voice/`. `data/questions_eval.json` 
 - **It never offers what is not there.** Nobody stands behind the demo, so `HANDOFF` says so instead of offering to connect.
 - **Balances come only from the bank API**, and answers quote the document. A number that is not in the document
   is rejected.
-- **The audit log holds no balances**, only a hash of the session id, and only masked text (long numbers and PINs, also in words). Names are not masked yet.
+- **A customer's balance and chat are shared with nobody** (decided). The audit log holds a hash of the session id and what was decided, and no words, names or sums: a detail
+  of a step is logged only if it is named in `LOGGED` (`assistant.py`).
 - Tune thresholds on the `dev` sets, never on the `test` sets.
 - **Only for a demo:** choosing a customer instead of logging in. In a real app the customer id must come from the login
   token.

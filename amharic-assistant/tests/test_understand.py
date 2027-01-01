@@ -274,6 +274,14 @@ def test_a_reply_is_checked_against_the_page_it_was_taken_from():
     assert mind.sources("ካርዱን በመተግበሪያው ማገድ ይችላሉ።", (other,))[0] == PAGE
 
 
+def test_the_log_keeps_no_words_names_or_sums():
+    chat = talk("talk | fact: name = ሄኖክ\nሰላም ሄኖክ! 777 ብር አለዎት።", "send | to: አበበ | amount: 18450 ብር")
+    chat("ሄኖክ እባላለሁ")
+    chat("ለአበበ 18450 ብር ላክ")
+    kept = str(chat.audit.entries)
+    assert not re.search(r"[ሀ-፿]", kept) and "18450" not in kept and "777" not in kept and "'want': 'send'" in kept
+
+
 def test_only_a_list_of_what_one_can_do_is_an_overview():
     for said in ("በመተግበሪያው ብድር መጠየቅ፣ ካርድ ማገድ፣ ቁጠባ መክፈት ይችላሉ።", "ገንዘብ ማስተላለፍ፣ ስቴትመንት ማውጣትና ፒን መቀየር ይቻላል።"):
         assert OVERVIEW.search(said)

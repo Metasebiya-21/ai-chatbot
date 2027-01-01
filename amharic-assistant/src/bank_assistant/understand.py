@@ -18,7 +18,7 @@ from dataclasses import replace
 
 from bank_assistant import balances, flows, replies, scams
 from bank_assistant.amharic import counted, fold, heard_dont, hide, mask, tokens
-from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES, numbers
+from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES, anonymous, numbers
 from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import BankUnavailable
 from bank_assistant.adapters.gemma import WAYS as WAYS_SAID
@@ -58,8 +58,8 @@ class Understanding:
         reply.trace = trace.steps
         self._base._audit.record({
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],
-            "text": mask(text[:MAX_CHARS]), "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
-            "accounts_shown": [a.masked for a in reply.accounts], "ms": round((time.perf_counter() - start) * 1000, 1), "trace": trace.steps})
+            "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
+            "accounts_shown": len(reply.accounts), "ms": round((time.perf_counter() - start) * 1000, 1), **anonymous(text, trace.steps)})
         return reply
 
     # ---------- what never waits for the model ----------
