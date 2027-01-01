@@ -274,6 +274,12 @@ def test_a_reply_is_checked_against_the_page_it_was_taken_from():
     assert mind.sources("ካርዱን በመተግበሪያው ማገድ ይችላሉ።", (other,))[0] == PAGE
 
 
+def test_an_answer_that_leaves_out_a_limit_of_its_page_points_to_the_page():
+    chat, answer = talk("ask | pages: 1\nገንዘብ ያለ ካርድ ማውጣት ይችላሉ።"), "ገንዘብ ያለ ካርድ ማውጣት ይችላሉ።"
+    chat.assistant.mind = Mind(chat.model, [Document("atm", "ያለ ካርድ ማውጣት", f"{answer} መጠኑ የ100 ብዜት መሆን አለበት።", "1", "public")], None, "{pages}", 0)
+    assert chat("ያለ ካርድ ማውጣት እችላለሁ").text == f"{answer} {replies.MORE_ON_PAGE}"
+
+
 def test_how_to_send_is_asked_when_nobody_said_it():
     chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank")
     assert chat("ለአበበ 150 ብር ላክ").text == replies.ASK["way"]

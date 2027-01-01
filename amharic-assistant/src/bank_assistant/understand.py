@@ -18,7 +18,7 @@ from dataclasses import replace
 
 from bank_assistant import balances, flows, replies, scams
 from bank_assistant.amharic import counted, fold, heard_dont, hide, mask, tokens
-from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES
+from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES, numbers
 from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import BankUnavailable
 from bank_assistant.adapters.gemma import WAYS as WAYS_SAID
@@ -279,6 +279,8 @@ class Understanding:
         if reply:
             session.offered = meant.pages[:3]
             shown = tuple(Option(p.title, p.title) for p in session.offered)
+            if len(meant.pages) == 1 and reply == meant.reply and numbers(meant.pages[0].text) - numbers(reply):
+                reply = f"{reply} {replies.MORE_ON_PAGE}"  # it left out a limit or a fee
             kind = ReplyKind.ANSWER if meant.pages else ReplyKind.UNSURE if meant.want == "again" else ReplyKind.CHAT
             return Reply(kind, reply, source=meant.pages[0] if meant.pages else None, options=shown)
         if meant.pages:  # the bank's own words
