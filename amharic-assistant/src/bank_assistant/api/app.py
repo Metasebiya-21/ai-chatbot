@@ -366,10 +366,11 @@ def _default_app() -> FastAPI:
         mind = Mind(talker, assistant.documents, assistant.names, Path(prompt).read_text(encoding="utf-8"), float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")), int(os.getenv("ASSISTANT_MIND_ADDON", "0")))
         guard = flags = None
         if pages := os.getenv("ASSISTANT_GUARDRAILS"):  # customers who misuse the assistant get a polite no, and the bank's staff a note
-            from bank_assistant.flags import Flags
+            from bank_assistant.flags import Flags, read_key
             from bank_assistant.guard import Guard
             guard = Guard.load(talker, Path(pages))
-            flags = Flags(Path(os.getenv("ASSISTANT_MISUSE_FILE", ROOT / "logs" / "misuse.db")), guard.flag_after, guard.days)
+            flags = Flags(Path(os.getenv("ASSISTANT_MISUSE_FILE", ROOT / "logs" / "misuse.db")), guard.flag_after, guard.days,
+                          read_key(Path(os.getenv("ASSISTANT_MISUSE_KEY", ROOT / "private" / "misuse.key"))))
         assistant = Understanding(mind, talker, assistant, guard, flags)
         return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, adviser, guard) if m])
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,

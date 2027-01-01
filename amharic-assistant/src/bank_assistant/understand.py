@@ -242,10 +242,9 @@ class Understanding:
         """A polite no, and one more time on the count. An open request stays open."""
         text = self.guard.answer(page, session.misused.count(page.kind))
         session.misused.append(page.kind)
-        with trace.step("misuse", kind=page.kind) as d:
+        with trace.step("misuse", kind=page.kind):  # not how often: with the count a chat in the log could be matched to a note
             if self.flags:
-                d["times"] = self.flags.add(session.customer_id, page.kind, _mark(session))
-                d["flagged"] = d["times"] >= self.flags.after
+                self.flags.add(session.customer_id, page.kind)
         return self._said(session, before, "talk", Reply(ReplyKind.CHAT, text, options=(replies.RESUME,) if session.task else ()))
 
     def _answers(self, session: Session, text: str, meant: Meant) -> bool:

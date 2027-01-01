@@ -6,9 +6,8 @@ import time
 import pytest
 
 from bank_assistant import flags, replies
-from bank_assistant.flags import DAY, Flags
+from bank_assistant.flags import DAY, Flags, read_key
 from bank_assistant.guard import Guard
-from bank_assistant.understand import _mark
 from test_understand import talk
 
 PAGES = {"flag_after": 3, "days": 30,
@@ -33,7 +32,7 @@ def guarded(judged, *said, fair=0.9):
             raise found
         return found
     chat.model.judge = judge
-    chat.assistant.guard, chat.assistant.flags = Guard(chat.model, PAGES), Flags(None, 3, 30)
+    chat.assistant.guard, chat.assistant.flags = Guard(chat.model, PAGES), Flags(None, 3, 30, b"key")
     return chat
 
 
@@ -46,7 +45,7 @@ def test_a_no_in_other_words_each_time_and_a_note_after_the_third():
     assert [r.text for r in said] == ["የሌላ ሰው ሂሳብ አላሳይም።", "ይቅርታ፣ አይቻልም።", "መልሴ ያው ነው።", "ይቅርታ፣ አይቻልም።"]
     assert not any(r.accounts or r.card for r in said)
     note, = chat.assistant.flags.flagged()
-    assert (note["customer"], note["times"], note["kinds"], note["chats"]) == (chat.session.customer_id, 4, {"other account": 4}, [_mark(chat.session)])
+    assert note.pop("last") and note == {"code": chat.assistant.flags.code(chat.session.customer_id), "times": 4, "kinds": {"other account": 4}}
 
 
 def test_an_ordinary_message_is_answered_as_always_also_after_misuse():
@@ -101,17 +100,32 @@ def test_a_kind_without_a_page_stops_the_start():
 
 def test_old_times_are_deleted_and_a_note_can_be_taken_away(tmp_path, monkeypatch, capsys):
     file = tmp_path / "misuse.db"
-    notes = Flags(file, 2, 30)
-    notes.add("selam", "hate", "a1")
+    notes = Flags(file, 2, 30, b"key")
+    notes.add("selam", "hate")
     now = time.time()
     monkeypatch.setattr(flags.time, "time", lambda: now + 31 * DAY)
-    assert notes.add("selam", "hate", "b2") == 1  # the first was a month ago
-    assert sqlite3.connect(file).execute("select count(*) from misuse").fetchone() == (1,)
-    assert notes.add("selam", "fraud", "b2") == 2 and Flags(file, 2, 30).flagged()[0]["kinds"] == {"hate": 1, "fraud": 1}
+    assert notes.add("selam", "hate") == 1  # the first was a month ago
+    assert sqlite3.connect(file).execute("select count(*) from times").fetchone() == (1,)
+    assert notes.add("selam", "fraud") == 2 and Flags(file, 2, 30).flagged()[0]["kinds"] == {"hate": 1, "fraud": 1}  # read without the key
     assert file.stat().st_mode & 0o077 == 0
     monkeypatch.setattr("sys.argv", ["flags", str(file), "--after", "2"])
     flags.main()
-    assert "selam: 2 times" in capsys.readouterr().out
-    monkeypatch.setattr("sys.argv", ["flags", str(file), "--seen", "selam"])
+    assert f"{notes.code('selam')}: 2 times" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ["flags", str(file), "--seen", notes.code("selam")])
     flags.main()
     assert not notes.flagged()
+
+
+def test_the_file_holds_a_code_and_never_the_customer(tmp_path):
+    file, key = tmp_path / "misuse.db", tmp_path / "misuse.key"
+    old = sqlite3.connect(file)
+    old.execute("create table misuse (customer text, at integer, kind text, chat text)")
+    old.execute("insert into misuse values ('selam-0042', 1, 'hate', 'a1')")
+    old.commit()
+    old.close()
+    notes = Flags(file, 1, 30, read_key(key))
+    notes.add("selam-0042", "hate")
+    assert b"selam" not in file.read_bytes() and key.stat().st_mode & 0o077 == 0
+    assert read_key(key) == read_key(key) and notes.code("selam-0042") != Flags(None, key=b"another").code("selam-0042")
+    with pytest.raises(ValueError):
+        Flags(None).add("selam-0042", "hate")
