@@ -106,7 +106,7 @@ On only with `ASSISTANT_UNDERSTAND=on` and `ASSISTANT_GUARDRAILS` set to the ban
 - The model decides from the meaning, in one or two short calls before the answer. There is no list of words.
 - The customer gets the bank's own polite no, worded differently each time. Somebody in danger always gets the danger reply instead.
 - After three times in 30 days (both set in the pages) the staff get a note: `python -m bank_assistant.flags logs/misuse.db`. It holds a code in place of the customer, the kinds, how often and the last day: no id, name, balance, words, or which chat it was. `--seen CODE` takes it away. It blocks nobody.
-- `ASSISTANT_MISUSE_FILE` is where the count is kept (default `logs/misuse.db`). `ASSISTANT_MISUSE_KEY` is the file with the secret key that the codes are made with (default `private/misuse.key`, made at the first start). Whoever has the key and the list of customers can work out whose code it is, so keep it away from those who read the notes.
+- `ASSISTANT_MISUSE_FILE` is where the count is kept (default `logs/misuse.db`). `ASSISTANT_MISUSE_KEY` is the file with the secret key that the codes are made with (default `private/misuse.key`, made at the first start). One named person at the bank keeps it, away from those who read the notes. Only they can look up who a noted customer is, with `--who CODE --key FILE --customers IDS.txt --by NAME --reason WHY`. Each lookup is written down first (`--lookups` shows them).
 
 ## Before real customers
 

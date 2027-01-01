@@ -129,3 +129,21 @@ def test_the_file_holds_a_code_and_never_the_customer(tmp_path):
     assert read_key(key) == read_key(key) and notes.code("selam-0042") != Flags(None, key=b"another").code("selam-0042")
     with pytest.raises(ValueError):
         Flags(None).add("selam-0042", "hate")
+
+
+def test_one_person_with_the_key_looks_up_a_noted_customer_and_it_is_written_down(tmp_path, monkeypatch, capsys):
+    file, key, ids = tmp_path / "misuse.db", tmp_path / "misuse.key", tmp_path / "ids.txt"
+    ids.write_text("abebe\nselam\n")
+    notes = Flags(file, 2, 30, read_key(key))
+    for who in ("selam", "selam", "abebe"):
+        notes.add(who, "hate")
+    ask = ["flags", str(file), "--after", "2", "--customers", str(ids), "--key", str(key), "--by", "Hana", "--who"]
+    for refused in (ask + [notes.code("selam")], ask + [notes.code("abebe"), "--reason", "curious"]):  # no reason; no note
+        monkeypatch.setattr("sys.argv", refused)
+        with pytest.raises(SystemExit):
+            flags.main()
+    assert not notes.lookups() and "selam" not in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ask + [notes.code("selam"), "--reason", "a threat"])
+    flags.main()
+    assert capsys.readouterr().out.strip() == "selam"
+    assert [line[1:] for line in notes.lookups()] == [(notes.code("selam"), "Hana", "a threat")]
