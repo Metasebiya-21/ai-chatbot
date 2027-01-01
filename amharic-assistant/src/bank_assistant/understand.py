@@ -43,7 +43,7 @@ SENTENCES = re.compile(r"[^።!?？]+[።!?？]?")
 # "You told me that ...": about the chat and not about the bank. Its words still have to be the customer's own.
 REMINDS = re.compile(r"ነግረውኛል|ነገሩኝ|ብለውኛል|ብለዋል|ጠቅሰዋል")
 OPEN = re.compile(r"^\[open:.*?\] ")
-SHORT = 25  # letters; "ሰላም!" may be said twice
+SHORT = 15  # letters; "ሰላም!" may be said twice
 LOOK = 80  # earlier messages that are searched
 NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 

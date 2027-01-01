@@ -6,7 +6,7 @@ import re
 import pytest
 
 from bank_assistant import flows, replies
-from bank_assistant.adapters.mind import OVERVIEW, GRAMMAR, Mind, shorten
+from bank_assistant.adapters.mind import OVERVIEW, BACK, GRAMMAR, Mind, shorten
 from bank_assistant.amharic import spells_number
 from bank_assistant.models import Document, ReplyKind
 from bank_assistant.notes import SHOWN, Notes
@@ -25,12 +25,14 @@ class Model:
     def __init__(self, *said):
         self.said, self.asked = list(said), []
 
-    def complete(self, messages, max_tokens, scale, slot, grammar=None, lora=None):
+    def complete(self, messages, max_tokens, scale, slot, grammar=None, lora=None, **more):
         assert grammar == GRAMMAR and slot == 1 or not scale and slot == 0
         self.asked.append(messages)
         return self.said.pop(0)
 
     def judge(self, prompt):
+        if prompt.startswith(BACK[:40]):
+            return {"3": 0.9 if re.search("NOW: .*(?:ሥራዬ|እናቴ)", prompt) else 0.1}
         return {"yes": self.sure, "no": 1 - self.sure}
 
     def numbers(self, text):
@@ -282,17 +284,30 @@ def test_the_log_keeps_no_words_names_or_sums():
     assert not re.search(r"[ሀ-፿]", kept) and "18450" not in kept and "777" not in kept and "'want': 'send'" in kept
 
 
-def test_before_it_says_not_told_it_looks_back():
-    chat = talk("talk\nሰላም!", "talk\nስለ ሥራዎ አልነገሩኝም።", "1", "talk\nልብስ ሰፊ ነዎት።")
+def test_a_question_about_their_own_words_comes_with_those_words():
+    chat = talk("talk\nሰላም!", "1", "talk\nልብስ ሰፊ ነዎት።")
     chat("ልብስ ሰፊ ነኝ")
     assert chat("ሥራዬ ምን ነበር").text == "ልብስ ሰፊ ነዎት።"
     assert "ያሉት = ልብስ ሰፊ ነኝ" in chat.model.asked[-1][-1]["content"]
 
 
 def test_what_nobody_said_stays_not_told():
-    chat = talk("talk\nሰላም!", "talk\nስለ እናትዎ አልነገሩኝም።", "0")
+    chat = talk("talk\nሰላም!", "0", "talk\nስለ እናትዎ አልነገሩኝም።")
     chat("ልብስ ሰፊ ነኝ")
     assert chat("እናቴ ማን ትባላለች").text == "ስለ እናትዎ አልነገሩኝም።"
+
+
+def test_the_same_reply_is_not_given_twice():
+    same = "ይገባኛል፣ ሥራ ሲበዛ በጣም ያደክማል።"
+    chat = talk(f"talk\n{same}", f"talk\n{same}", "talk\nዛሬ ቀደም ብለው ይረፉ።")
+    chat("ደክሞኛል")
+    assert chat("በጣም ደክሞኛል").text == "ዛሬ ቀደም ብለው ይረፉ።"
+
+
+def test_you_told_me_is_no_claim_about_the_bank():
+    chat = talk("talk\nሰላም!", "talk\nመርካቶ ነው ብለው ነግረውኛል።", sure=0.0)
+    chat("መርካቶ ሄጄ ነበር")
+    assert chat("የት ነው የሄድኩት").text == "መርካቶ ነው ብለው ነግረውኛል።"
 
 
 def test_what_is_left_over_is_no_invented_number():
