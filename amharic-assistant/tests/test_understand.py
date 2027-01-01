@@ -7,6 +7,7 @@ import pytest
 
 from bank_assistant import flows, replies
 from bank_assistant.adapters.mind import GRAMMAR, Mind, shorten
+from bank_assistant.adapters.teller import GRAMMAR as LINE
 from bank_assistant.amharic import spells_number
 from bank_assistant.models import Document, ReplyKind
 from bank_assistant.notes import SHOWN, Notes
@@ -25,8 +26,8 @@ class Model:
     def __init__(self, *said):
         self.said, self.asked = list(said), []
 
-    def complete(self, messages, max_tokens, scale, slot, grammar, lora):
-        assert grammar == GRAMMAR
+    def complete(self, messages, max_tokens, scale, slot=0, grammar=None, lora=None):
+        assert grammar in (GRAMMAR, LINE, None)
         self.asked.append(messages)
         return self.said.pop(0)
 

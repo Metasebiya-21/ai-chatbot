@@ -10,7 +10,7 @@ from collections.abc import Set
 from typing import Any, Protocol
 
 from bank_assistant.flows import Reading, Task
-from bank_assistant.models import Account, Document, Hit, Route, Routing, Talked, Transcript
+from bank_assistant.models import Account, Document, Hit, Route, Routing, Talked, Transaction, Transcript
 
 
 class BankUnavailable(Exception):
@@ -41,6 +41,10 @@ class BankAccounts(Protocol):
     """Read-only on purpose: this release has no method that can change an account."""
 
     def accounts(self, customer_id: str) -> list[Account]: ...
+
+    def transactions(self, customer_id: str) -> list[Transaction]:
+        """At least the last five months, of all the customer's accounts, in any order."""
+        ...
 
 
 class TalkerUnavailable(Exception):

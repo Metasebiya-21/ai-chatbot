@@ -65,6 +65,16 @@ above the text box do the same for the first grader while the app runs. On 4 CPU
 1 second and advice about 10 without them, and about 5 and 15 to 30 with them. A third switch, "Answer or say not found" (`ASSISTANT_CHECK_ANSWER`, off by default), lets Gemma say that the chosen document does not hold the answer.
 After a start, `GET /api/demo` says `"ready": true` once the model has read its instructions and the titles, about a minute without a GPU.
 
+
+## The customer's own transactions
+
+With `ASSISTANT_UNDERSTAND=on` the assistant answers questions such as "how much did I spend this month", "compare it with
+last month", "show my last three months" and "look at my spending and tell me what to cut". The model only says what to look
+up and explains the result (`adapters/teller.py`); `spending.py` does every sum. Words with a number, a difference or a main
+sum that is not in the facts are not shown. Months are Ethiopian, and a month that is not over is compared with the same days
+of the month before. The transactions are made up (`adapters/demo_transactions.py`). A real bank has to give each one a kind
+(food, transport, rent). The Amharic has not been checked by a native speaker.
+
 ## How a message is handled
 
 ```

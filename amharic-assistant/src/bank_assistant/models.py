@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from enum import Enum
 from typing import Any
@@ -77,6 +78,15 @@ class Account:
 
 
 @dataclass(frozen=True)
+class Transaction:
+    day: date
+    side: str  # "in" or "out"
+    amount: Decimal
+    kind: str  # a key of spending.KINDS, or spending.OWN. The bank's system has to give it
+    party: str  # the person, shop or service at the other end. Never an account number
+
+
+@dataclass(frozen=True)
 class Option:
     """A choice the customer can tap. `say` is sent as if they had typed it."""
 
@@ -113,6 +123,7 @@ class Reply:
     source: Document | None = None
     options: tuple[Option, ...] = ()
     card: Card | None = None
+    transactions: tuple[Transaction, ...] = ()
     trace: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -134,6 +145,8 @@ class Session:
     chat: list[dict[str, str]] = field(default_factory=list)  # the conversation as the model reads it (understand.py). A PIN never gets in
     notes: Notes = field(default_factory=Notes)  # what the customer told about themselves
     numbers: list[str] = field(default_factory=list)  # the last account and phone numbers given in this chat
+    looked: tuple[str, str] | None = None  # the last question about transactions, and how it was read
+    figures: bool = False  # the customer's own transactions are in this chat, so no reply of it may be cached for others
     explaining: bool = False  # the last reply explained the knowledge base, so a short message goes on with it
     misses: int = 0  # requests in a row that were not understood or not answered
     # Grader A as set on the testers' switches: for bank documents and for advice. None: as the server was started.

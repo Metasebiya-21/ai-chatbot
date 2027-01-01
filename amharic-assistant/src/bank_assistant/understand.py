@@ -15,8 +15,9 @@ import hashlib
 import re
 import time
 from dataclasses import replace
+from datetime import date
 
-from bank_assistant import balances, flows, replies, scams
+from bank_assistant import balances, flows, replies, scams, spending
 from bank_assistant.amharic import fold, heard_dont, hide, mask, tokens
 from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES
 from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
@@ -24,6 +25,7 @@ from bank_assistant.ports import BankUnavailable
 from bank_assistant.adapters.gemma import WAYS as WAYS_SAID
 from bank_assistant.adapters.mind import Meant, shorten
 from bank_assistant.adapters.oracle import NOT_THERE
+from bank_assistant.adapters.teller import Teller, details
 
 # "It was sent", "I paid", "the card is blocked": nothing here can do that, so such a sentence is never shown, however sure the model is.
 DONE = re.compile(r"(?<!\w)(?:ተል[ከኳክኮ]\w*ል|ተላ[ከክ]\w*ል|ተከፍ[ለሏ]\w*ል|ታግ[ደዷ]\w*ል|ተፈ[ጽፅ][ሟመ]\w*ል|ተዛው[ሯረ]\w*ል|ተላል[ፏፈ]\w*ል"
@@ -41,11 +43,15 @@ NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
 
 class Understanding:
-    def __init__(self, mind, talker, base) -> None:
+    def __init__(self, mind, talker, base, teller: Teller | None = None) -> None:
         """mind: the model's one call. talker: reads digits and knows what may be said. base: the Assistant this replaces,
         for the parts that stay as they were: the bank, the names, the lost card and the advice."""
         self.mind, self.talker, self._base = mind, talker, base
+        self.teller = teller or Teller(talker)
         self.start, self.who, self.expert, self.grader = base.start, base.who, None, base.grader
+
+    def prepare(self, session: Session) -> None:
+        """Called when a customer opens the chat. Nothing to do: the pages are read before."""
 
     def handle(self, session: Session, text: str) -> Reply:
         start, trace = time.perf_counter(), Trace()
@@ -188,6 +194,8 @@ class Understanding:
                 except FAILED:
                     pass
                 d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
+        if meant.want == "look":
+            return self._look(session, text, before, trace)
         was_closed, session.closed = session.closed, False
         for key, value in meant.facts:
             said = re.sub(OPEN, "", before)
@@ -426,6 +434,69 @@ class Understanding:
             return Reply(ReplyKind.BALANCE, replies.NO_ACCOUNTS)
         said = replies.balance(shown) if not kind or shown != held or len(held) == 1 else replies.account_not_held("ይህ ሂሳብ")
         return Reply(ReplyKind.BALANCE, said, accounts=tuple(shown))
+
+
+    # ---------- transactions and spending: code looks up and adds, the model explains ----------
+
+    def _look(self, session: Session, text: str, before: str, trace: Trace) -> Reply:
+        asked = re.sub(OPEN, "", before)
+        with trace.step("read") as d:
+            try:
+                line = self.teller.read(asked, session.looked)
+            except FAILED:
+                d["result"] = "unavailable"
+                return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
+            said = details(line)
+            if "who" in said and not self._heard(said["who"], fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))):
+                del said["who"]  # a name that nobody said
+            d["look"] = " ".join(v for k, v in said.items() if k != "who")
+        session.looked = (asked, line)
+        with trace.step("bank: transactions") as d:
+            try:
+                today = getattr(self._base._bank, "today", None) or date.today()
+                found = spending.look_up(spending.Look(**said), self._base._bank.transactions(session.customer_id), today)
+            except BankUnavailable:
+                d["result"] = "unavailable"
+                return self._said(session, before, "look", Reply(ReplyKind.UNAVAILABLE, replies.NO_ACCOUNT_DATA))
+            d["result"] = f"{len(found.facts)} facts, {len(found.rows)} rows"
+        session.figures = True
+        plain = re.sub(r" \([^)]*\)", "", "። ".join(found.facts[:5]) + "።")  # the facts as code wrote them, without the dates
+        if found.facts == (spending.NO_LOANS,):
+            return self._said(session, before, "look", Reply(ReplyKind.CHAT, spending.NO_LOANS))
+        with trace.step("explain") as d:
+            try:
+                written = self.teller.explain(asked, found.facts)
+                d["found"] = self._figures_wrong(asked, found, written)
+            except FAILED:
+                written, d["found"] = "", "failed"
+            if d["found"]:
+                d["refused"] = mask(written)
+        return self._said(session, before, "look", Reply(ReplyKind.CHAT, plain if d["found"] else written, transactions=found.rows,
+                                                        options=(replies.RESUME,) if session.task else ()))
+
+    def _figures_wrong(self, asked: str, found: spending.Found, reply: str) -> str:
+        """Why these words may not be shown, or "". Every number must be in the facts or the question, and more must not become less."""
+        facts = found.facts
+        if len(reply) < 2 or not re.search(r"[ሀ-ፚ]", reply):
+            return "nothing written"
+        if re.search(r"[^\W\d_a-zA-Zሀ-᎟ⶀ-ⷞ]", reply):
+            return "letters of another script"
+        if CLAIMS.search(reply):
+            return "said that it is a person"
+        if self.talker.numbers(reply) - self.talker.numbers(f"{' . '.join(facts)} . {asked}") - {1, 2}:
+            return "a number that is not in the facts"
+        if found.main and not any(re.search(rf"(?<![\d,.]){re.escape(n)}(?![\d]|[,.]\d)", reply) for n in found.main):
+            return "the sum that was asked for is missing"  # the largest single payment was once given as the whole
+        true = dict(_ways(" ".join(facts)))
+        saved = set(re.findall(r"([\d,.]+) ብር ይተርፋል", " ".join(facts)))  # what going back to last month's amount would save
+        if any(true.get(n) != way and not (way == "less" and n in saved) for n, way in _ways(reply)):
+            return "a difference that is not in the facts"
+        return ""
+
+
+def _ways(text: str) -> list[tuple[str, str]]:
+    """(amount, more or less) for each "it fell by 700 birr"."""
+    return [(m[1], "more" if "ጨ" in m[2] else "less") for m in re.finditer(r"በ([\d,.]+) ብር (መ?ጨም|መ?ቀ[ንነ][ሷሰስ])", text)]
 
 
 def _one_letter(a: str, b: str) -> bool:

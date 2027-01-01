@@ -36,6 +36,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
 .card{margin:6px 0 0;padding:13px 16px;border:2px solid var(--line);border-radius:12px}
 .card .what{font-weight:800;margin:0 0 6px}
 .card div{display:flex;justify-content:space-between;gap:16px;padding:4px 0}
+.rows{max-height:320px;overflow-y:auto}.rows small{display:block;opacity:.7}.rows .in{color:#1a7a3c}
 .card dt{margin:0}.card dd{margin:0;text-align:end;font-weight:600;overflow-wrap:anywhere}
 .bot>.src{font-size:13px;color:var(--soft);margin:6px 16px 0}
 .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
@@ -169,6 +170,14 @@ function draw(r) {
   if (r.card) {  // a request the chat model filled in: shown, never sent
     const list = el('dl', 'card'); list.append(el('dt', 'what', r.card.service));
     for (const [k, v] of r.card.rows) { const row = el('div'); row.append(el('dt', '', k), el('dd', '', v)); list.append(row); }
+    box.append(list);
+  }
+  if (r.transactions) {
+    const list = el('dl', 'card rows');
+    for (const t of r.transactions) {
+      const row = el('div'), who = el('dt', '', t.party); who.append(el('small', '', t.day));
+      row.append(who, el('dd', t.side, (t.side === 'in' ? '+' : '−') + t.amount)); list.append(row);
+    }
     box.append(list);
   }
   if (r.source) box.append(el('p', 'src', `ምንጭ፦ ${r.source.title} · ${r.source.version}`));

@@ -259,7 +259,7 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
         with turns.answering():
             reply = assistant.handle(session, body.text)
         reply_id = secrets.token_urlsafe(8)
-        session.spoken[reply_id] = (spoken.reply(reply), bool(reply.accounts))
+        session.spoken[reply_id] = (spoken.reply(reply), bool(reply.accounts) or session.figures)
         while len(session.spoken) > REPLIES_KEPT:
             session.spoken.pop(next(iter(session.spoken)))
         return {**to_json(reply), "reply_id": reply_id}
@@ -362,10 +362,12 @@ def _default_app() -> FastAPI:
     if talker and documents and talker.slots > 1 and _switched_on("ASSISTANT_UNDERSTAND", "off") and (prompt := os.getenv("ASSISTANT_MIND_PROMPT")):
         # The model understands first (understand.py). Without this switch everything stays as it was.
         from bank_assistant.adapters.mind import Mind
+        from bank_assistant.adapters.teller import Teller
         from bank_assistant.understand import Understanding
-        mind = Mind(talker, assistant.documents, assistant.names, Path(prompt).read_text(encoding="utf-8"), float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")), int(os.getenv("ASSISTANT_MIND_ADDON", "0")))
-        assistant = Understanding(mind, talker, assistant)
-        return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, adviser) if m])
+        mind = Mind(talker, assistant.documents, assistant.names, Path(prompt).read_text(encoding="utf-8"), strength := float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")), addon := int(os.getenv("ASSISTANT_MIND_ADDON", "0")))
+        teller = Teller(talker, strength, addon)
+        assistant = Understanding(mind, talker, assistant, teller)
+        return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, teller, adviser) if m])
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
                       switches, checks, [m.warm_up for m in (talker, assistant.expert, assistant.grader, adviser) if m])
 

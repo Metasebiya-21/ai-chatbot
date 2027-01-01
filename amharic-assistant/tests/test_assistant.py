@@ -120,7 +120,7 @@ def test_a_writer_that_invents_a_number_is_overruled():
 # ---------- what this release must not do ----------
 
 def test_bank_port_can_only_read():
-    assert [m for m in vars(BankAccounts) if not m.startswith("_")] == ["accounts"]
+    assert [m for m in vars(BankAccounts) if not m.startswith("_")] == ["accounts", "transactions"]
 
 
 @pytest.mark.parametrize("text", [
