@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 import time
 from dataclasses import dataclass
 
@@ -70,6 +71,8 @@ class Oracle:
         pages = "\n".join(f"[{i}] {d.title}፦ {d.text}" for i, d in enumerate(self._pages, 1))
         self._system = SYSTEM.format(names=f" {names.all()}" if names else "", pages=pages)
         self._titles = "The app has these pages: " + "፣ ".join(d.title for d in self._pages) + f". {names.all() if names else ''} The assistant is a program."
+        self._kept, self._held = "", []  # the copy on the disk, and the messages that now stand behind the documents in the slot
+        self._one = threading.Lock()
         self._said: dict[str, str] = {}  # its own reply -> the line with page numbers that stood above it
 
     def warm_up(self) -> None:
@@ -79,9 +82,11 @@ class Oracle:
         self._model.complete([{"role": "user", "content": "ሰላም"}], 1, 0, SLOT)
         loaded = self._model.slot(SLOT, "restore", name, READ)
         self._ask([{"role": "user", "content": "ሰላም"}], 1)
+        self._kept = name if loaded else ""
         for wait in () if loaded else (0, 2, 5):  # once an empty copy was kept, so the next start read everything again
             time.sleep(wait)
             if self._model.slot(SLOT, "save", name, READ):
+                self._kept = name
                 break
             self._ask([{"role": "user", "content": "ሰላም"}], 1)
         self._check("ሰላም", (), "")
@@ -128,7 +133,15 @@ class Oracle:
         return sure >= HOLDS, f"{sure:.2f}"
 
     def _ask(self, messages: list[dict[str, str]], max_tokens: int = 220) -> str:
-        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=0, slot=SLOT)
+        with self._one:
+            if self._kept and messages[: len(self._held)] != self._held:
+                # Some layers of the model see only the last 512 word pieces, and llama-server writes over older ones. After a long
+                # chat the end of the documents is gone for them, and the next chat waited until all were read again. This takes 0.1 s.
+                self._model.slot(SLOT, "restore", self._kept, READ)
+            self._held = list(messages)
+            said = self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=0, slot=SLOT)
+            self._held.append({"role": "assistant", "content": said})
+            return said
 
 
 def _split(said: str) -> tuple[list[int], str]:
