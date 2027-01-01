@@ -18,7 +18,7 @@ from dataclasses import replace
 
 from bank_assistant import balances, flows, replies, scams
 from bank_assistant.amharic import counted, fold, heard_dont, hide, mask, tokens
-from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES
+from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES, anonymous, numbers
 from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import BankUnavailable
 from bank_assistant.adapters.gemma import WAYS as WAYS_SAID
@@ -39,6 +39,7 @@ TAPPED = {o.say: way for o, way in zip(replies.WAYS, (flows.OWN, flows.OTHER, fl
 FAILED = (OSError, RuntimeError, KeyError, ValueError)
 # "not", "wrong", "but", "wait": no yes to money when one of these is in it.
 AGAINST = re.compile(r"(?:^|\s)(?:አይ|አይደለም|ግን|ቆይ|ቆዪ|ቆዩ|ገና|በኋላ|ብቻ)(?=\W|$)|ስህተት|ተሳስ|ሳይሆን|አይደለ|አልፈልግ|ይቅር|ከሆነ|[?？]|ወይ(?=\W|$)|ወይስ")
+SENTENCES = re.compile(r"[^።!?？]+[።!?？]?")
 OPEN = re.compile(r"^\[open:.*?\] ")
 NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
@@ -58,9 +59,9 @@ class Understanding:
         reply = self._reply(session, text, trace)
         reply.trace = trace.steps
         self._base._audit.record({
-            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": _mark(session),
-            "text": mask(text[:MAX_CHARS]), "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
-            "accounts_shown": [a.masked for a in reply.accounts], "ms": round((time.perf_counter() - start) * 1000, 1), "trace": trace.steps})
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],
+            "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
+            "accounts_shown": len(reply.accounts), "ms": round((time.perf_counter() - start) * 1000, 1), **anonymous(text, trace.steps)})
         return reply
 
     # ---------- what never waits for the model ----------
@@ -301,13 +302,17 @@ class Understanding:
             meant = replace(meant, pages=self.mind.sources(meant.reply, meant.pages))
         with trace.step("check") as d:
             d["pages"] = [p.doc_id for p in meant.pages]
-            reply, why = self._checked(history, meant, told)
+            # For what is theirs in small talk: this message, the facts kept, then what they said, the newest first.
+            theirs = " . ".join([text, session.notes.shown(text), *(m["content"] for m in reversed(session.chat) if m["role"] == "user")])
+            reply, why = self._checked(history, meant, told, theirs)
             d["found"] = why
             if not reply or reply != meant.reply:
                 d["refused"] = mask(meant.reply)  # what the customer did not see, so that the check itself can be judged
         if reply:
             session.offered = meant.pages[:3]
             shown = tuple(Option(p.title, p.title) for p in session.offered)
+            if len(meant.pages) == 1 and reply == meant.reply and numbers(meant.pages[0].text) - numbers(reply):
+                reply = f"{reply} {replies.MORE_ON_PAGE}"  # it left out a limit or a fee
             kind = ReplyKind.ANSWER if meant.pages else ReplyKind.UNSURE if meant.want == "again" else ReplyKind.CHAT
             return Reply(kind, reply, source=meant.pages[0] if meant.pages else None, options=shown)
         if meant.pages:  # the bank's own words
@@ -315,7 +320,7 @@ class Understanding:
             return Reply(ReplyKind.ANSWER, meant.pages[0].text, source=meant.pages[0], options=tuple(Option(p.title, p.title) for p in session.offered))
         return Reply(ReplyKind.UNSURE, replies.NO_ANSWER if meant.want == "ask" else replies.SAY_AGAIN, options=self.start)
 
-    def _checked(self, history: list[dict[str, str]], meant: Meant, told: str) -> tuple[str | None, str]:
+    def _checked(self, history: list[dict[str, str]], meant: Meant, told: str, theirs: str) -> tuple[str | None, str]:
         reply = meant.reply
         if len(reply) < 2 or not re.search(r"[ሀ-ፚ]", reply):
             return None, "nothing written"
@@ -327,7 +332,7 @@ class Understanding:
             return instead, "not allowed to say that"
         if meant.want != "ask":
             new = self.talker.numbers(reply) - self.talker.numbers(told + " . ".join(m["content"] for m in history)) - {1, 2}
-            return (None, "a number that nobody said") if new else (reply, "small talk")
+            return (None, "a number that nobody said") if new else self._small_talk(reply, history[-1]["content"], theirs)
         try:
             holds, sure = self.mind.holds(reply, meant.pages, told)
         except FAILED:
@@ -338,6 +343,28 @@ class Understanding:
         if first and not self.talker.numbers(first):
             return f"{first}።", f"{sure}, so only that it is not there"
         return None, sure
+
+    def _small_talk(self, reply: str, asked: str, theirs: str) -> tuple[str | None, str]:
+        """What small talk says about the bank must be known too. A sentence that is not is left out.
+        The customer is told "I have no certain information" only when nothing else is left: after a kind word it sounds like a machine,
+        and now and then the check takes harmless words for a claim."""
+        sentences = [s.strip() for s in SENTENCES.findall(reply) if s.strip()]
+        questions = [s for s in sentences if s[-1] in "?？"]
+        kept = [s for s in sentences if s not in questions]
+        open_, notes, out = [s for s in kept if not NOT_THERE.match(s)], [], False
+        try:
+            while open_ and (found := self.mind.claim(open_, asked)) is not None:  # the strongest claim first, then what is left
+                sentence = open_.pop(found)
+                stands, sure = self.mind.stands(sentence, asked, theirs)
+                notes.append(sure)
+                if not stands:
+                    kept.remove(sentence)
+                    out = True
+        except FAILED:
+            return None, "failed"
+        said = "; ".join(["small talk", *notes])
+        left = [*kept, *questions] or [replies.NOT_CERTAIN]
+        return (" ".join(left), f"{said}: left out") if out else (reply, said)
 
     # ---------- transfers, bills and airtime: the steps in flows.py ----------
 
@@ -479,10 +506,6 @@ class Understanding:
         said = replies.balance(shown) if not kind or shown != held or len(held) == 1 else replies.account_not_held("ይህ ሂሳብ")
         return Reply(ReplyKind.BALANCE, said, accounts=tuple(shown))
 
-
-def _mark(session: Session) -> str:
-    """The chat's short mark in the audit log: the id itself opens the session."""
-    return hashlib.sha256(session.session_id.encode()).hexdigest()[:12]
 
 
 def _one_letter(a: str, b: str) -> bool:

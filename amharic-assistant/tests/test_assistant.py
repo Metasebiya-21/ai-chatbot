@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import re
+
 import pytest
 
 from bank_assistant import balances, replies
@@ -163,7 +165,18 @@ def test_audit_holds_no_amounts_or_full_account_numbers():
     chat("ቀሪ ሂሳቤ ስንት ነው?")
     log = str(chat.audit.entries)
     assert "live-session-key" not in log
-    assert "18450" not in log and "18,450" not in log and "1000200034410" not in log and "4410" in log
+    assert "18450" not in log and "18,450" not in log and "1000200034410" not in log and "4410" not in log
+    assert chat.audit.entries[0]["accounts_shown"] == 3
+
+
+def test_the_log_keeps_words_only_for_tests(monkeypatch):
+    chat = Chat()
+    chat("አበበ 18450 ብር ተበድሮኛል")
+    kept = str(chat.audit.entries)
+    assert not re.search(r"[ሀ-፿]", kept) and "18450" not in kept and "route" in kept
+    monkeypatch.setenv("ASSISTANT_AUDIT_WORDS", "on")
+    chat("አበበ ሰላም ነው")
+    assert "አበበ" in str(chat.audit.entries[-1])
 
 
 @pytest.mark.parametrize("text", ["", "   ", "???", "ሀ" * 501])

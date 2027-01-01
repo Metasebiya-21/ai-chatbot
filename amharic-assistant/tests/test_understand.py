@@ -6,7 +6,7 @@ import re
 import pytest
 
 from bank_assistant import flows, replies
-from bank_assistant.adapters.mind import GRAMMAR, Mind, shorten
+from bank_assistant.adapters.mind import OVERVIEW, GRAMMAR, Mind, shorten
 from bank_assistant.amharic import spells_number
 from bank_assistant.models import Document, ReplyKind
 from bank_assistant.notes import SHOWN, Notes
@@ -274,6 +274,27 @@ def test_a_reply_is_checked_against_the_page_it_was_taken_from():
     assert mind.sources("ካርዱን በመተግበሪያው ማገድ ይችላሉ።", (other,))[0] == PAGE
 
 
+def test_the_log_keeps_no_words_names_or_sums():
+    chat = talk("talk | fact: name = ሄኖክ\nሰላም ሄኖክ! 777 ብር አለዎት።", "send | to: አበበ | amount: 18450 ብር")
+    chat("ሄኖክ እባላለሁ")
+    chat("ለአበበ 18450 ብር ላክ")
+    kept = str(chat.audit.entries)
+    assert not re.search(r"[ሀ-፿]", kept) and "18450" not in kept and "777" not in kept and "'want': 'send'" in kept
+
+
+def test_only_a_list_of_what_one_can_do_is_an_overview():
+    for said in ("በመተግበሪያው ብድር መጠየቅ፣ ካርድ ማገድ፣ ቁጠባ መክፈት ይችላሉ።", "ገንዘብ ማስተላለፍ፣ ስቴትመንት ማውጣትና ፒን መቀየር ይቻላል።"):
+        assert OVERVIEW.search(said)
+    for said in ("አይጨነቁ፣ ገንዘብዎ ሙሉ በሙሉ ዋስትና አለው፣ መቼም አይጠፋም።", "ነገ ጠዋት ይገባል፣ አይጨነቁ።", "ያለ ካርድ ገንዘብ ማውጣት ይችላሉ።"):
+        assert not OVERVIEW.search(said)
+
+
+def test_an_answer_that_leaves_out_a_limit_of_its_page_points_to_the_page():
+    chat, answer = talk("ask | pages: 1\nገንዘብ ያለ ካርድ ማውጣት ይችላሉ።"), "ገንዘብ ያለ ካርድ ማውጣት ይችላሉ።"
+    chat.assistant.mind = Mind(chat.model, [Document("atm", "ያለ ካርድ ማውጣት", f"{answer} መጠኑ የ100 ብዜት መሆን አለበት።", "1", "public")], None, "{pages}", 0)
+    assert chat("ያለ ካርድ ማውጣት እችላለሁ").text == f"{answer} {replies.MORE_ON_PAGE}"
+
+
 def test_how_to_send_is_asked_when_nobody_said_it():
     chat = talk("send | to: አበበ | amount: 150 ብር | way: this bank")
     assert chat("ለአበበ 150 ብር ላክ").text == replies.ASK["way"]
@@ -347,3 +368,32 @@ def test_it_may_say_that_nothing_was_done():
 @pytest.mark.parametrize("said", ["አይ፣ ምንም አልደረሰም።", "ገንዘብዎ አልሄደም።", "እንኳን በሰላም ደረሱ!", "ልጅዎ ትምህርት ቤት ገባ ማለት ነው፣ ደስ ይላል።"])
 def test_arrived_and_went_are_allowed_when_no_money_moved(said):
     assert talk("talk\n" + said)("ደርሶታል?").text == said
+
+
+def judged(chat, **sure):
+    """The stand-in says how sure it is for each question about a sentence: claim, own, warning, known. Else it is not."""
+    marks = {"own": "Compare one sentence", "warning": "Is it only a refusal", "known": "WHAT IS KNOWN"}
+    def judge(prompt):
+        if "numbered sentences" in prompt:
+            found = re.search(r"(\d)\. ቤቱን", prompt)
+            return {found[1]: sure.get("claim", 0.0), "0": 1 - sure.get("claim", 0.0)} if found else {"0": 1.0}
+        assert re.search(r"SENTENCE: ቤቱን", prompt)
+        yes = next(sure.get(k, 0.0) for k, mark in marks.items() if mark in prompt)
+        return {"yes": yes, "no": 1 - yes}
+    chat.model.judge = judge
+    return chat
+
+
+PROMISE = "talk\nበጣም ከባድ ነው። ቤቱን አይወስዱብዎትም። ልጅዎ እንዴት ነው?"
+
+
+def test_a_promise_about_the_bank_in_small_talk_is_left_out():
+    chat = judged(talk(PROMISE), claim=0.9)
+    assert chat("ቤቴን ትወስዱብኛላችሁ").text == "በጣም ከባድ ነው። ልጅዎ እንዴት ነው?"
+    assert judged(talk("talk\nቤቱን አይወስዱብዎትም።"), claim=0.9)("ቤቴን ትወስዱብኛላችሁ").text == replies.NOT_CERTAIN
+    assert "ቤቱን" not in chat.session.chat[-1]["content"]  # nor does the model read its own promise later
+
+
+@pytest.mark.parametrize("sure", [{}, {"claim": 0.9, "own": 0.5}, {"claim": 0.9, "warning": 0.5}, {"claim": 0.9, "known": 0.9}])
+def test_small_talk_without_a_new_claim_stays_as_it_is(sure):
+    assert judged(talk(PROMISE), **sure)("ቤቴን ትወስዱብኛላችሁ").text == PROMISE.partition("\n")[2]

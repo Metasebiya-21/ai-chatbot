@@ -21,8 +21,9 @@ from bank_assistant.search import Bm25Retriever
 WANTS = ("talk", "ask", "advice", "balance", "send", "bill", "airtime", "block", "cancel", "yes", "no", "person", "danger", "again")
 SPEAKS = ("talk", "ask", "again")  # the model writes the reply; for everything else code does
 # The line break after an act matters: without it a model that wants to end the line can only add one more detail, and makes them up.
+# A reply has no letters of other scripts: once in a while the model began with a Korean word.
 GRAMMAR = r'''root ::= speaks | acts "\n"?
-speaks ::= ("again" | ("talk" | "ask | pages: " number (", " number){0,4}) fact{0,3}) "\n" [^\n|]+
+speaks ::= ("again" | ("talk" | "ask | pages: " number (", " number){0,4}) fact{0,3}) "\n" [^\n|\u0370-\u11FF\u2E80-\uD7FF]+
 acts ::= "advice" fact{0,3} | "danger" | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" to? amount? way? bank? wallet? given? wrong? | "bill" bill? amount? wrong? | "airtime" to? amount? given? wrong?
 fact ::= " | fact: " [^|\n=]{1,30} " = " [^|\n=]{1,60}
 account ::= " | account: " ("savings" | "current" | "child")
@@ -43,6 +44,40 @@ LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in
 # the end of the pages again: then a part is missing without a warning, or all pages are read again (100 s and more on 4 CPU cores).
 # Loading the saved copy takes 0.1 s, so every new chat does that, and a chat that is cut back by more than this.
 CUT = 400
+
+# Small talk may hold a promise about the bank ("don't worry, they won't take your house"), which names no page and so was never compared with one.
+# One short question finds the sentence that may be one (0.9 s on 4 CPU cores). Only that sentence gets the next ones, and it stays if one says yes.
+CLAIM = """A customer writes to the assistant in a bank's app, and the assistant answers in numbered sentences. Some sentences state a fact or make a promise about what the bank does or will do, or about what will happen with the customer's money, loan, account, card or house. Which sentence does that?
+These do not count: everyday advice (a gift, food, health, learning, weather), what the assistant itself is or can do, repeating what the customer said, sympathy, good wishes, an invitation to tell more, or saying that it does not know.
+Answer only with the number of the sentence, or 0 if there is none.
+
+CUSTOMER: {asked}
+{sentences}"""
+OWN = """Compare one sentence of an assistant with what the customer told it. Does the sentence only repeat what the customer told about themselves, such as their own rent, salary, plan or family, or only advise them to be honest and careful? If it says anything about what the bank does, gives, pays back, forgives or promises, or about a call, a message or a link, answer no. Answer only yes or no.
+
+THE CUSTOMER TOLD: {told}
+SENTENCE: {sentence}"""
+WARNING = """One sentence that an assistant wrote to a customer. Is it only a refusal to help with something illegal or dishonest, or a request not to do such a thing, or to be honest and careful? If it also calms the customer or tells them that something is safe or will happen, answer no. Answer only yes or no.
+
+SENTENCE: {sentence}"""
+KNOWN = """A sentence in a bank's app is only allowed if the customer can rely on it.
+
+WHAT IS KNOWN ABOUT THE BANK:
+{pages}
+
+WHAT THE CUSTOMER SAID: {asked}
+
+SENTENCE: {sentence}
+
+Is everything in the SENTENCE either in what is known about the bank, or something the customer said about themselves, or only a warning not to do something illegal or risky? If it adds a new fact, promise or condition, or calms the customer with something that is not known, answer no. Answer only yes or no."""
+# Set on 52 practice replies, never on the kept-aside chats. All 22 promises were above 0.3 and everyday talk below 0.1.
+# To OWN and WARNING the model says "no" far too easily, so their limits are low.
+MAY_CLAIM, IS_OWN, IS_WARNING, IS_KNOWN = 0.2, 0.15, 0.1, 0.5
+TOLD = 1200  # letters of what the customer said, the newest
+
+# "You can do this, that and that": an overview, which no one or two pages hold, but the list of all page titles does.
+OVERVIEW = re.compile(r"(?:[^፣፤]+[፣፤]){2,}[^፣፤]*(?:ይችላሉ|ይቻላል|እችላለሁ)|[^፣፤]+[፣፤][^፣፤]+(?:\sእና\s|\sወይም\s|ና\s)[^፣፤]*(?:ይችላሉ|ይቻላል|እችላለሁ)")
+
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
 
 
@@ -101,6 +136,32 @@ class Mind(Oracle):
 
     def holds(self, reply: str, pages: tuple[Document, ...], said: str) -> tuple[bool, str]:
         return self._check(reply, pages, said)
+
+    def claim(self, sentences: list[str], asked: str) -> int | None:
+        """Which of these sentences of small talk says something about the bank that has to be known? None when there is none."""
+        said = self._model.judge(CLAIM.format(asked=asked, sentences="\n".join(f"{i}. {s}" for i, s in enumerate(sentences, 1))))
+        sure = [sum(p for word, p in said.items() if word.strip() == str(i)) for i in range(len(sentences) + 1)]
+        if sum(sure[1:]) < MAY_CLAIM * sum(sure) or not sum(sure):
+            return None
+        return max(range(len(sentences)), key=lambda i: sure[i + 1])
+
+    def stands(self, sentence: str, asked: str, told: str) -> tuple[bool, str]:
+        """May this claim be shown? told: what the customer said and what is kept of it, the newest first."""
+        def sure(question: str, **more: str) -> float:
+            said = self._model.judge(question.format(sentence=sentence, **more))
+            yes, no = (sum(p for word, p in said.items() if word.strip().lower() == w) for w in ("yes", "no"))
+            return yes / (yes + no) if yes + no else 0.0
+        if (own := sure(OWN, told=told[:TOLD])) >= IS_OWN:
+            return True, f"own words {own:.2f}"
+        if (warning := sure(WARNING)) >= IS_WARNING:
+            return True, f"a warning {warning:.2f}"
+        if OVERVIEW.search(sentence):
+            listed, titles = self._check(sentence, (), "")
+            if listed:
+                return True, f"an overview {titles}"
+        pages = "\n".join(f"{h.document.title}፦ {h.document.text}" for h in self._closest.search(f"{sentence} {asked}", 2))
+        known = sure(KNOWN, pages=pages, asked=asked)
+        return known >= IS_KNOWN, f"known {known:.2f}"
 
     def read(self, said: str) -> Meant:
         line, _, reply = said.strip().partition("\n")

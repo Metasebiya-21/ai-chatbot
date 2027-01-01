@@ -117,6 +117,7 @@ CONFIRMED = "ይህ ማሳያ ስለሆነ ምንም አልተላከም። በ�
 # The customer may harm themselves, or somebody threatens them. No money, no questions, and no phone number until one is confirmed.
 IN_DANGER = "ይህን በመስማቴ በጣም አዝናለሁ፣ ብቻዎን አይደሉም። የገንዘቡ ጉዳይ ይቆይ። እባክዎ አሁኑኑ ለሚያምኑት ሰው ይንገሩ። አደጋ ላይ ከሆኑ በአቅራቢያዎ ወዳለ ሐኪም ቤት ወይም ፖሊስ ጣቢያ ይሂዱ።"
 MAYBE_FRAUD = "ይጠንቀቁ፣ ይህ ማጭበርበር ሊሆን ይችላል። ማንም ቢጠይቅዎት ገንዘብ አይላኩ፣ ፒንዎን ወይም ኮድ አይንገሩ። በመጀመሪያ ባለሙያችንን ያማክሩ።"
+NOT_CERTAIN = "ስለዚህ ጉዳይ ከባንኩ እርግጠኛ መረጃ የለኝም።"  # in place of a promise that no page holds
 NOTHING_OPEN = "የተጀመረ ጥያቄ የለም። በምን ልርዳዎት?"
 NOTED = "እሺ፣ አስታውሳለሁ። በምን ልርዳዎት?"  # after a message that only told something
 NOT_TOLD = "ይህን አልነገሩኝም።"

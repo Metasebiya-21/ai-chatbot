@@ -9,6 +9,7 @@ Release 1 reads and never writes. Requests that change money or cards are recogn
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import time
 from dataclasses import replace
@@ -75,6 +76,9 @@ OWN_MONEY = re.compile(r"ቀሪ|[ሂሒ]ሳቤ|አካውንቴ|ባላንስ|ስ�
 LOST = re.compile(r"ጠፋ|ጠፍ|ተሰረ|ሰረቁ|ብሎክ|አግድ|እገድ|አሳግድ")
 STAFF = re.compile(r"ሰው|ባለሙያ|[ሰሠ]ራተኛ|አገናኝ|ደውል|ስልክ")
 MONEY_WORD = re.compile(r"[ሂሒ]ሳብ|አካውንት|ቀሪ|ብር|ባላንስ|ገንዘብ|ስንት")
+# The model says that money was sent or a card blocked. Nothing here can do that, so such a reply is never shown.
+CARRIED_OUT = re.compile(r"(?<!\w)(?:ተልኳል|ተልኮአል|ተልኮልዎ\w*|ተከፍሏል|ተከፍሎአል|ተከፍሎልዎ\w*|ተላልፏል|ተላልፎአል|ተላልፎልዎ\w*|ተዛውሯል|ተሞልቷል|ተሞልቶልዎ\w*|ታግዷል|ታግዶአል|"
+                         r"ተፈ[ጽፅ][ሟማ]ል|ልኬያለሁ|ልኬአለሁ|ልኬልዎ\w*|ከፍያለሁ|ከፍዬአለሁ|ከፍዬልዎ\w*|አስተላልፌ\w*|አግጃለሁ|አግጄ\w*|ሞልቻለሁ|ሞልቼልዎ\w*)(?!\w)")
 CLAIMS = re.compile(r"(?:^|\s)ሰው\s?(?:ነኝ|ነን)")  # the chat model once said this of itself
 # "I want to correct the account number": that detail is asked for again.
 _CORRECT = r"(?=.*(?:ማስተካከ|[ላል]ስተካክ|አስተካክ|መቀየር|ቀይር|ልቀይር|ተሳስ|ተሳሳ|ስህተት|ትክክል አይደለ|ልክ አይደለ))"
@@ -153,6 +157,12 @@ class Assistant:
                 reply = self._explain(session, text, trace) or reply
             if self._talker and not recalled:
                 self._remember(session, text, reply, trace)
+        if (not reply.source and not reply.card and CARRIED_OUT.search(reply.text)
+                and any(s["step"] in ("chat model", "memory", "explain") for s in trace.steps)):
+            with trace.step("check") as d:
+                d["found"] = "the model said that it was carried out"
+            reply = Reply(ReplyKind.CHAT, replies.NOTHING_SENT, options=self.start)
+            self._remember(session, text, Reply(ReplyKind.CHAT, replies.NOTHING_SENT), Trace())  # or it would repeat the claim
         session.explaining = self.expert is not None and reply.text == self.who or any(s["step"] == "explain" and s.get("found") != "nothing" for s in trace.steps)
         session.closed = reply.text in (replies.CANCELLED, replies.CONFIRMED, replies.NOTHING_OPEN) or bool(
             STOP.search(text)) and not (session.task or session.open_request)  # the chat model cancels in its own words
@@ -168,10 +178,9 @@ class Assistant:
         reply.trace = trace.steps
         self._audit.record({
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],  # the id itself opens the session
-            "text": mask(text[:MAX_CHARS]), "reply": reply.kind.value,
+            "reply": reply.kind.value,
             "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
-            "accounts_shown": [a.masked for a in reply.accounts],  # which accounts, never how much
-            "ms": round((time.perf_counter() - start) * 1000, 1), "trace": trace.steps,
+            "accounts_shown": len(reply.accounts), "ms": round((time.perf_counter() - start) * 1000, 1), **anonymous(text, trace.steps),
         })
         return reply
 
@@ -914,3 +923,16 @@ def _choices(documents: tuple[Document, ...]) -> tuple[Option, ...]:
 
 def numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+(?:[.:]\d+)?", re.sub(r"(?<=\d),(?=\d{3})", "", text)))
+
+
+# What may be logged of a step. A new detail is not logged until it is named here, and never one with somebody's words, a name or a sum in it.
+LOGGED = frozenset(("step", "ms", "want", "details", "pages", "kind", "asked", "asked_for", "again", "known", "unclear", "found", "result", "route", "guess",
+                    "confidence", "verdict", "picked", "check", "follow_up", "entry_id", "grader_a", "grader_b", "used_entry_text"))
+
+
+def anonymous(text: str, steps: list[dict]) -> dict:
+    """What the log keeps of a message: what was decided and how long it took, never the customer's or the model's words, a name or a sum.
+    ASSISTANT_AUDIT_WORDS=on keeps the masked words as well: only for tests with made-up customers."""
+    if os.getenv("ASSISTANT_AUDIT_WORDS", "off").strip().lower() == "on":
+        return {"text": mask(text[:MAX_CHARS]), "trace": steps}
+    return {"trace": [{k: v for k, v in s.items() if k in LOGGED and not re.search(r"[ሀ-፿]", str(v))} for s in steps]}

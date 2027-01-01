@@ -82,7 +82,7 @@ speech -> text -> guard -> router -> balance path  -> bank API  -> fixed Amharic
 | Speech | `adapters/scribe.py`, `adapters/hohe.py` | Speech to text on your own machine; audio is not stored |
 | Listening | `web/index.html` | Records after one tap, stops by itself 1.5 seconds after the customer stops talking |
 | Reading aloud | `spoken.py`, `adapters/chatterbox.py`, `/api/speak` | Turns amounts into Amharic words, then says them with the voice model. The button stays hidden when no voice is loaded |
-| Audit | `adapters/audit.py` | One line per message: masked text, decision, timings, no balances |
+| Audit | `adapters/audit.py` | One line per message: what was decided and how long it took; no words, names or sums |
 
 To swap a part, write a class with the same methods as its port in `ports.py` and pass it in `build.py`
 (speech: `api/app.py`).
@@ -114,7 +114,7 @@ On only with `ASSISTANT_UNDERSTAND=on` and `ASSISTANT_GUARDRAILS` set to the ban
   the login token.
 - **Amharic review.** The sentences, documents and test questions were machine-written and need a native speaker.
 - **Real documents and a real balance API.** Thresholds must be set again on the real documents.
-- **Masking.** The audit log hides runs of four or more digits, but not names.
+- **The log.** It holds no words, names or sums. `ASSISTANT_AUDIT_WORDS=on` adds the masked words, in which names stay readable: only for tests.
 - **Sessions** live in one server's memory.
 - **More doubled consonants**: the list covers what the demo says, not yet every word in the documents.
 

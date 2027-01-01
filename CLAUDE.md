@@ -78,6 +78,8 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_BANKS` | JSON file with the other banks, how people say their names, and how many digits their account numbers usually have (`banks.py`). An empty `digits` means not certain, and then the length is not checked. `run.sh` uses `private/banks.json` |
 | `ASSISTANT_GUARDRAILS`, `ASSISTANT_MISUSE_FILE`, `ASSISTANT_MISUSE_KEY` | With `ASSISTANT_UNDERSTAND=on` only: the bank's guardrail pages (private JSON, shape in `guard.py`) and where repeated misuse is counted (`flags.py`, default `logs/misuse.db`), under a code made with the secret key (default `private/misuse.key`). Not set: nothing is noticed or counted |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
+| `ASSISTANT_AUDIT_WORDS` | `on` or `off` (default). The log holds what was decided and how long it took, and no words, names or sums. `on` adds the masked words: only for tests with made-up customers |
+| `ASSISTANT_UNDERSTAND` | `on` or `off` (default). The model understands each message first (`understand.py`, `adapters/mind.py`, `notes.py`) and the rules below do not run. Needs `ASSISTANT_MIND_PROMPT` (the private instructions), `ASSISTANT_MIND_STRENGTH` and `ASSISTANT_MIND_ADDON` (which add-on, counted from 0) |
 
 ### How it decides
 
@@ -131,13 +133,14 @@ A question that one page clearly answers (`_one_page`: both searches agree and t
 It names the pages it used. When an explanation leaves out a number of its one page, a fixed sentence points to that page. A reply is shown only if every number in it is in those pages and grader B's question says that nothing was
 added; otherwise the page itself is quoted, or titles are offered. An exact title is still quoted at once, and "I am not sure" is the last
 resort. The documents (about 10,000 tokens for 108 pages) stay in llama-server's slot 1, which nothing else may use: call the model through
-`complete(..., slot=0)`. They are read once, about 2 minutes on 4 CPU cores, and kept in `private/kept/` for the next start. A changed
+`complete(..., slot=0)`. They are read once, about 2 minutes on 4 CPU cores, and kept in `private/kept/` for the next start.
+The slot is loaded from that copy again (0.1 s) whenever another chat takes over: after a long chat llama-server has written over the end of the documents for some layers, and the next chat waited 80 seconds or more. A changed
 document or instruction means reading them again. A reply takes about 8 to 20 seconds without a GPU, nearly all of it writing.
 
 `_with_talker` runs after the rules. The model only replies to greetings, other services such as airtime, and messages the
 rules could not place. Balances, quoted documents, refusals, lost cards, spending and
 any question that a document is near stay with the rules, because the model made up a bank service when asked about one.
-It can fill in a request as a `Card` to look at; nothing can send it.
+It can fill in a request as a `Card` to look at; nothing can send it. If its words say that something was sent, paid or blocked (`CARRIED_OUT`), the fixed `NOTHING_SENT` is shown instead.
 
 With `ASSISTANT_ADVICE_FILE`, money advice is written from the closest entry, and with `ASSISTANT_DOCUMENTS` the model also
 picks a document from the titles (`_second_look`). That document is quoted only if it is also in the word search's top 3.
@@ -211,7 +214,8 @@ are read aloud from clips recorded in `demo/voice/`. `data/questions_eval.json` 
 - **It never offers what is not there.** Nobody stands behind the demo, so `HANDOFF` says so instead of offering to connect.
 - **Balances come only from the bank API**, and answers quote the document. A number that is not in the document
   is rejected.
-- **The audit log holds no balances**, only a hash of the session id, and only masked text (long numbers and PINs, also in words). Names are not masked yet.
+- **A customer's balance and chat are shared with nobody** (decided). The audit log holds a hash of the session id and what was decided, and no words, names or sums: a detail
+  of a step is logged only if it is named in `LOGGED` (`assistant.py`).
 - Tune thresholds on the `dev` sets, never on the `test` sets.
 - **Only for a demo:** choosing a customer instead of logging in. In a real app the customer id must come from the login
   token.
