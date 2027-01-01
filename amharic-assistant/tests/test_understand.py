@@ -397,3 +397,12 @@ def test_a_promise_about_the_bank_in_small_talk_is_left_out():
 @pytest.mark.parametrize("sure", [{}, {"claim": 0.9, "own": 0.5}, {"claim": 0.9, "warning": 0.5}, {"claim": 0.9, "known": 0.9}])
 def test_small_talk_without_a_new_claim_stays_as_it_is(sure):
     assert judged(talk(PROMISE), **sure)("ቤቴን ትወስዱብኛላችሁ").text == PROMISE.partition("\n")[2]
+
+
+def test_opening_a_chat_gives_no_error():
+    """The screen prepares a chat in the background, where an error is only seen in the log."""
+    from bank_assistant.models import Session
+
+    chat = talk()
+    chat.assistant.prepare(Session("s", "selam"))
+    assert not chat.model.asked  # another customer may be using the slot with the pages

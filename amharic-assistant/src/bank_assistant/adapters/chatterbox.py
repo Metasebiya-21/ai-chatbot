@@ -11,6 +11,9 @@ wave again. Writing the letter twice was tried first and added extra syllables.
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import gc
 import importlib.util
 import io
 import sys
@@ -55,6 +58,10 @@ class ChatterboxVoice:
                     if not any(True for _ in layer.children()) and any(True for _ in layer.parameters(recurse=False)):
                         layer.register_forward_pre_hook(turns.give_way)
         self._tts.model.t3.inference = self._sample_within_limit
+        if sys.platform == "linux":  # loading leaves about 600 MB that is free but still held; on a Mac there is no such call
+            gc.collect()
+            with contextlib.suppress(OSError, AttributeError):
+                ctypes.CDLL("libc.so.6").malloc_trim(0)
 
     def _sample_within_limit(self, **kwargs):
         """The model sometimes talks on after a short sentence, up to 40 seconds. Normal speech is about 2 tokens a letter."""
