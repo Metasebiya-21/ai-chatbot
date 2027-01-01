@@ -18,8 +18,9 @@ _KINDS = (
 KIND_STEMS = [(kind, name, {stem(w) for w in words}) for kind, name, words in _KINDS]
 
 RELATIVES = {stem(fold(w)) for w in ("እናት", "አባት", "ወንድም", "እህት", "ባለቤት", "ሚስት", "ባል", "ጓደኛ", "አጎት", "አክስት", "ጎረቤት")}
+# The customer's own bank is not in this list: its name comes from a private file (names.py) and becomes "this bank" before.
 OTHER_BANKS = tuple(fold(w) for w in (
-    "ንግድ ባንክ", "ሲቢኢ", "cbe", "ቴሌብር", "ቴሌ ብር", "telebirr", "አዋሽ", "ዳሽን", "አቢሲኒያ", "ኤምፔሳ", "ኤም ፔሳ", "mpesa",
+    "ቴሌብር", "ቴሌ ብር", "telebirr", "አዋሽ", "ዳሽን", "አቢሲኒያ", "ኤምፔሳ", "ኤም ፔሳ", "mpesa",
     "ዘመን ባንክ", "ኅብረት ባንክ", "ህብረት ባንክ", "ወጋገን", "ንብ ባንክ", "ብርሃን ባንክ", "ቡና ባንክ", "ኦሮሚያ ባንክ"))
 
 

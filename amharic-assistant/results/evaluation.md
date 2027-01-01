@@ -83,7 +83,7 @@ Written by `scripts/evaluate.py`.
 | ሂሳቤ ቦዝኗል ተብያለሁ፣ እንዴት ላንቀሳቅሰው? | dormant | missed (unsure) |  |
 | ሂሳቤን በመተግበሪያው መዝጋት ይቻላል? | close-account | answered | close-account |
 | ወለድ የሌለው ቁጠባ አላችሁ? | interest-free | WRONG ANSWER | savings-interest |
-| አንድ ሰው ደውሎ ፒኔን ጠየቀኝ፣ ምን ላድርግ? | fraud | missed (unsure) |  |
+| አንድ ሰው ደውሎ ፒኔን ጠየቀኝ፣ ምን ላድርግ? | fraud | missed (handoff) |  |
 | ተሳስቼ ለሌላ ሰው ብር ላክሁ፣ ይመለስልኛል? | wrong-transfer | missed (unsure) |  |
 | ለንግድ ሥራ ብድር ትሰጣላችሁ? | none | declined |  |
 | ወርቅ ትገዛላችሁ? | none | declined |  |

@@ -1,10 +1,16 @@
-"""Train the router and report on INJONGO's test split. Run scripts/get_data.sh first."""
+"""Train the router and report on INJONGO's test split. Run scripts/get_data.sh first.
+
+ASSISTANT_NAMES must name the private file with the bank's name (names.py). Some public training requests name that bank, and
+this repository is public, so what the router learned about the name is left out of data/router.json.
+"""
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 import sys
+from pathlib import Path
 
 from routes import ROOT, load
 
@@ -38,7 +44,17 @@ def _other_vowel(ch: str, rnd: random.Random) -> str:
     return chr(0x1200 + order - order % 8 + rnd.randrange(7)) if 0 <= order < 0x150 and order % 8 < 7 else ch
 
 
+def without_names(model: dict, names: dict) -> dict:
+    """The router without the features that spell the bank's name. In the app the name has become "this bank" before routing."""
+    words = [names["bank"], names.get("product", ""), *names["bank_words"], *names.get("product_words", [])]
+    said = {part[:-1] if len(part) > 2 else part for w in words if (part := fold(w))}  # an ending changes the last letter
+    keep = [f for f in model["idf"] if not any(w in f for w in said)]
+    return {**model, **{part: {f: model[part][f] for f in keep} for part in ("idf", "weights")}}
+
+
 def main() -> None:
+    if not (names := os.getenv("ASSISTANT_NAMES")):
+        sys.exit("Set ASSISTANT_NAMES to the private names.json first, so that the bank's name stays out of data/router.json.")
     held_out = {fold(t) for s in ("dev", "test") for t, _ in load(s)}
     rows = load("train")
     train = [(t, y) for t, y in rows if fold(t) not in held_out]
@@ -56,6 +72,7 @@ def main() -> None:
         "idf": {f: round(float(vec.idf_[i]), 3) for f, i in vec.vocabulary_.items()},
         "weights": {f: [round(float(w) / SCALE) for w in clf.coef_[:, i]] for f, i in vec.vocabulary_.items()},
     }
+    model = without_names(model, json.loads(Path(names).read_text(encoding="utf-8")))
     out = ROOT / "data" / "router.json"
     out.write_text(json.dumps(model, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"{out.name}: {out.stat().st_size / 1e6:.2f} MB, {len(model['idf'])} features")
