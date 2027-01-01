@@ -244,3 +244,17 @@ def test_one_sum_gives_its_beneficiary():
 def test_an_answer_belongs_to_the_one_just_talked_about():
     known, said = Known(), {"what": "note", "about": "አትክልት"}
     assert spending.note(known, ROWS, said, "", "ፋጡማ") and known.purposes == {"ፋጡማ አህመድ ሁሴን": "አትክልት"}
+
+
+def test_a_note_belongs_to_the_only_name_in_the_last_reply():
+    c = chat("look", "what: list | side: out | sort: largest", "ትልቁ ወጪ ለናርዶስ ኃይሌ ንጉሤ የተከፈለው 1,850 ብር ነው።", "look", "what: note | about: ልብስ", "ለልብስ 1,850 ብር ከፍለዋል።")
+    c("ትልቁ ወጪዬ ምንድነው")
+    c("ልብስ ነው")
+    assert c.session.known.purposes == {"ናርዶስ ኃይሌ ንጉሤ": "ልብስ"}
+
+
+def test_a_note_keeps_the_direction_of_the_money():
+    for who, side in (("ፋጡማ", "ለፋጡማ አህመድ ሁሴን የወጣ"), ("ሄኖክ", "ከሄኖክ ታደሰ በቀለ የገባ")):
+        said = {"what": "note", "about": "ብድር", "who": who}
+        spending.note(Known(), ROWS, said, "")
+        assert side in look_up(Look(**said), ROWS, TODAY).facts[0]

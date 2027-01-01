@@ -516,7 +516,7 @@ class Understanding:
         asked = re.sub(OPEN, "", before)
         known = session.known = session.known or spending.Known()
         asking, session.asking = session.asking, ""
-        last_who = details(session.looked[1]).get("who", "") if session.looked else ""
+        last_who = session.talked or (details(session.looked[1]).get("who", "") if session.looked else "")
         with trace.step("read") as d:
             try:
                 line = self.teller.read(asked, session.looked, asking)
@@ -549,7 +549,9 @@ class Understanding:
             d["result"] = f"{len(found.facts)} facts, {len(found.rows)} rows"
         if found.facts == (spending.NO_LOANS,):
             return self._said(session, before, "look", Reply(ReplyKind.CHAT, spending.NO_LOANS))
-        return self._said(session, before, "look", Reply(ReplyKind.CHAT, self._in_words(session, asked, found, trace, mood, said.get("who", ""), tuple({t.party for t in rows if t.party})), transactions=found.rows,
+        written = self._in_words(session, asked, found, trace, mood, said.get("who", ""), tuple({t.party for t in rows if t.party}))
+        session.talked = spending.only_name(written, rows)
+        return self._said(session, before, "look", Reply(ReplyKind.CHAT, written, transactions=found.rows,
                                                         balances=said["what"] == "balance", options=(replies.RESUME,) if session.task else ()))
 
     def _figures_wrong(self, asked: str, found: spending.Found, reply: str) -> str:

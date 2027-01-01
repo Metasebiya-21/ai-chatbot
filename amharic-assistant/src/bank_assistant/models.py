@@ -150,6 +150,7 @@ class Session:
     numbers: list[str] = field(default_factory=list)  # the last account and phone numbers given in this chat
     looked: tuple[str, str] | None = None  # the last question about transactions, and how it was read
     known: Any = None  # what the customer said about payments: who somebody is, what it was for (spending.Known)
+    talked: str = ""  # the one registered name in the last reply about transactions
     asking: str = ""  # whose payment the last reply asked about
     plan: Any = None  # the budget that is being planned (planning.Plan)
     figures: bool = False  # the customer's own transactions are in this chat, so no reply of it may be cached for others

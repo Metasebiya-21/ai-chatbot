@@ -214,7 +214,7 @@ def look_up(look: Look, rows: list[Transaction], today: date, available: Decimal
     if look.what == "balance":
         return _balance(look, rows, today, available)
     if look.what == "note":
-        look = replace(look, what="total", about="", kind="", side="" if look.who else "out")
+        look = replace(look, what="total", about="", kind="", side=look.side or "out")
     if look.who and look.what != "compare" and not look.period and not look.month:
         look = replace(look, period="3 months")  # "how much have I sent her so far": one month would hide the rest
     span, before = spans(look, today)
@@ -278,6 +278,13 @@ def _nothing(look: Look, real: list[Transaction], span: Span, wanted, what: str,
     return tuple(facts)
 
 
+def only_name(reply: str, rows: list[Transaction]) -> str:
+    """The registered name in this reply if it is the only one, also without its legal form."""
+    text = fold(reply)
+    names = {t.party for t in rows if t.party and t.kind != OWN and " ".join(fold(t.party).split()[:2]) in text}
+    return names.pop() if len(names) == 1 else ""
+
+
 def note(known: Known, rows: list[Transaction], said: dict[str, str], asking: str, before: str = "") -> tuple[str, ...]:
     """Keeps what the customer told about a payment, for this chat. before: who the last look-up was about. said gets the registered name it is about."""
     people = _people(rows, said["who"]) if said.get("who") else []
@@ -289,6 +296,7 @@ def note(known: Known, rows: list[Transaction], said: dict[str, str], asking: st
         return ("ገና ያልተነገረ፦ ስለየትኛው ተቀባይ እንደሆነ",) if why else ()
     known.purposes[people[0]] = why
     said["who"] = people[0]
+    said["side"] = next(t.side for t in reversed(rows) if t.party == people[0])
     said.setdefault("period", "this month")
     return (f"ተይዟል፦ ለ{people[0]} የሚከፈለው «{why}» ነው",)
 
