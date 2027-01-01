@@ -313,7 +313,9 @@ class Understanding:
         return None, sure
 
     def _small_talk(self, reply: str, asked: str, theirs: str) -> tuple[str | None, str]:
-        """What small talk says about the bank must be known too. A sentence that is not is left out, and the customer is told so."""
+        """What small talk says about the bank must be known too. A sentence that is not is left out.
+        The customer is told "I have no certain information" only when nothing else is left: after a kind word it sounds like a machine,
+        and now and then the check takes harmless words for a claim."""
         sentences = [s.strip() for s in SENTENCES.findall(reply) if s.strip()]
         questions = [s for s in sentences if s[-1] in "?？"]
         kept = [s for s in sentences if s not in questions]
@@ -329,7 +331,8 @@ class Understanding:
         except FAILED:
             return None, "failed"
         said = "; ".join(["small talk", *notes])
-        return (" ".join([*kept, replies.NOT_CERTAIN, *questions]), f"{said}: left out") if out else (reply, said)
+        left = [*kept, *questions] or [replies.NOT_CERTAIN]
+        return (" ".join(left), f"{said}: left out") if out else (reply, said)
 
     # ---------- transfers, bills and airtime: the steps in flows.py ----------
 

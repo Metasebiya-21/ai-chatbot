@@ -6,7 +6,7 @@ import re
 import pytest
 
 from bank_assistant import flows, replies
-from bank_assistant.adapters.mind import GRAMMAR, Mind, shorten
+from bank_assistant.adapters.mind import OVERVIEW, GRAMMAR, Mind, shorten
 from bank_assistant.amharic import spells_number
 from bank_assistant.models import Document, ReplyKind
 from bank_assistant.notes import SHOWN, Notes
@@ -274,6 +274,13 @@ def test_a_reply_is_checked_against_the_page_it_was_taken_from():
     assert mind.sources("ካርዱን በመተግበሪያው ማገድ ይችላሉ።", (other,))[0] == PAGE
 
 
+def test_only_a_list_of_what_one_can_do_is_an_overview():
+    for said in ("በመተግበሪያው ብድር መጠየቅ፣ ካርድ ማገድ፣ ቁጠባ መክፈት ይችላሉ።", "ገንዘብ ማስተላለፍ፣ ስቴትመንት ማውጣትና ፒን መቀየር ይቻላል።"):
+        assert OVERVIEW.search(said)
+    for said in ("አይጨነቁ፣ ገንዘብዎ ሙሉ በሙሉ ዋስትና አለው፣ መቼም አይጠፋም።", "ነገ ጠዋት ይገባል፣ አይጨነቁ።", "ያለ ካርድ ገንዘብ ማውጣት ይችላሉ።"):
+        assert not OVERVIEW.search(said)
+
+
 def test_an_answer_that_leaves_out_a_limit_of_its_page_points_to_the_page():
     chat, answer = talk("ask | pages: 1\nገንዘብ ያለ ካርድ ማውጣት ይችላሉ።"), "ገንዘብ ያለ ካርድ ማውጣት ይችላሉ።"
     chat.assistant.mind = Mind(chat.model, [Document("atm", "ያለ ካርድ ማውጣት", f"{answer} መጠኑ የ100 ብዜት መሆን አለበት።", "1", "public")], None, "{pages}", 0)
@@ -374,7 +381,8 @@ PROMISE = "talk\nበጣም ከባድ ነው። ቤቱን አይወስዱብዎ�
 
 def test_a_promise_about_the_bank_in_small_talk_is_left_out():
     chat = judged(talk(PROMISE), claim=0.9)
-    assert chat("ቤቴን ትወስዱብኛላችሁ").text == f"በጣም ከባድ ነው። {replies.NOT_CERTAIN} ልጅዎ እንዴት ነው?"
+    assert chat("ቤቴን ትወስዱብኛላችሁ").text == "በጣም ከባድ ነው። ልጅዎ እንዴት ነው?"
+    assert judged(talk("talk\nቤቱን አይወስዱብዎትም።"), claim=0.9)("ቤቴን ትወስዱብኛላችሁ").text == replies.NOT_CERTAIN
     assert "ቤቱን" not in chat.session.chat[-1]["content"]  # nor does the model read its own promise later
 
 

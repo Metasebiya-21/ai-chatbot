@@ -21,8 +21,9 @@ from bank_assistant.search import Bm25Retriever
 WANTS = ("talk", "ask", "advice", "balance", "send", "bill", "airtime", "block", "cancel", "yes", "no", "person", "danger", "again")
 SPEAKS = ("talk", "ask", "again")  # the model writes the reply; for everything else code does
 # The line break after an act matters: without it a model that wants to end the line can only add one more detail, and makes them up.
+# A reply has no letters of other scripts: once in a while the model began with a Korean word.
 GRAMMAR = r'''root ::= speaks | acts "\n"?
-speaks ::= ("again" | ("talk" | "ask | pages: " number (", " number){0,4}) fact{0,3}) "\n" [^\n|]+
+speaks ::= ("again" | ("talk" | "ask | pages: " number (", " number){0,4}) fact{0,3}) "\n" [^\n|\u0370-\u11FF\u2E80-\uD7FF]+
 acts ::= "advice" fact{0,3} | "danger" | "block" | "cancel" | "yes" | "no" | "person" | "balance" account? minus? | "send" to? amount? way? bank? wallet? given? wrong? | "bill" bill? amount? wrong? | "airtime" to? amount? given? wrong?
 fact ::= " | fact: " [^|\n=]{1,30} " = " [^|\n=]{1,60}
 account ::= " | account: " ("savings" | "current" | "child")
@@ -73,6 +74,9 @@ Is everything in the SENTENCE either in what is known about the bank, or somethi
 # To OWN and WARNING the model says "no" far too easily, so their limits are low.
 MAY_CLAIM, IS_OWN, IS_WARNING, IS_KNOWN = 0.2, 0.15, 0.1, 0.5
 TOLD = 1200  # letters of what the customer said, the newest
+
+# "You can do this, that and that": an overview, which no one or two pages hold, but the list of all page titles does.
+OVERVIEW = re.compile(r"(?:[^፣፤]+[፣፤]){2,}[^፣፤]*(?:ይችላሉ|ይቻላል|እችላለሁ)|[^፣፤]+[፣፤][^፣፤]+(?:\sእና\s|\sወይም\s|ና\s)[^፣፤]*(?:ይችላሉ|ይቻላል|እችላለሁ)")
 
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
 
@@ -151,6 +155,10 @@ class Mind(Oracle):
             return True, f"own words {own:.2f}"
         if (warning := sure(WARNING)) >= IS_WARNING:
             return True, f"a warning {warning:.2f}"
+        if OVERVIEW.search(sentence):
+            listed, titles = self._check(sentence, (), "")
+            if listed:
+                return True, f"an overview {titles}"
         pages = "\n".join(f"{h.document.title}፦ {h.document.text}" for h in self._closest.search(f"{sentence} {asked}", 2))
         known = sure(KNOWN, pages=pages, asked=asked)
         return known >= IS_KNOWN, f"known {known:.2f}"
