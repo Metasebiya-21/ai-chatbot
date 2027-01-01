@@ -197,7 +197,7 @@ def test_mask():
 
 
 def test_other_bank_is_named_as_out_of_reach():
-    assert replies.OTHER_BANK in Chat()("በንግድ ባንክ ሂሳቤ ላይ ስንት ብር አለኝ?").text
+    assert replies.OTHER_BANK in Chat()("በአዋሽ ባንክ ሂሳቤ ላይ ስንት ብር አለኝ?").text
 
 
 def test_loan_question_is_not_a_relative():

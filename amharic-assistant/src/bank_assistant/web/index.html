@@ -66,6 +66,7 @@ progress{width:100%;height:12px;accent-color:#e3b200}
 #auto{display:flex;align-items:center;gap:8px;padding:8px 16px 0;font-size:14px;min-height:44px}#auto input{width:20px;height:20px;accent-color:#12372a}
 #testers{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;margin:0;padding:4px 16px 0;border:0;font-size:14px}
 #testers legend{float:left;padding:0;font-weight:600}
+#testers button{min-height:44px;border:2px solid var(--line);background:none;border-radius:22px;padding:4px 16px}#testers button:hover:enabled{border-color:var(--ink)}#testers button:disabled{opacity:.45;cursor:default}
 #testers label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
 #testers input{appearance:none;flex:none;width:40px;height:24px;margin:0;border-radius:12px;border:2px solid var(--soft);background:var(--bg);position:relative;cursor:pointer}
 #testers input::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--soft)}
@@ -86,7 +87,7 @@ progress{width:100%;height:12px;accent-color:#e3b200}
     <div id="log" role="log" aria-live="polite"><div id="load" lang="en"><p id="loadtext">Starting the assistant…</p><progress id="bar" max="1"></progress></div></div>
     <p id="latenote" lang="en" role="status" hidden></p>
     <label id="auto" hidden><input id="autoread" type="checkbox" checked>መልሶችን በድምፅ አንብብ</label>
-    <fieldset id="testers" lang="en" hidden><legend>Testers</legend></fieldset>
+    <fieldset id="testers" lang="en" hidden><legend>Testers</legend><button id="save" type="button" disabled>Download chat (CSV)</button></fieldset>
     <div id="level" hidden><i></i></div>
     <form id="form">
       <input id="text" autocomplete="off" maxlength="600" placeholder="ጥያቄዎን ይጻፉ" aria-label="ጥያቄዎን ይጻፉ" disabled>
@@ -155,10 +156,11 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const add = node => { $('log').append(node); $('log').scrollTop = $('log').scrollHeight; return node; };
 const optionRow = options => {
   const row = el('div', 'opts');
-  for (const o of options) { const b = el('button', '', o.label); b.type = 'button'; b.onclick = () => send(o.say); row.append(b); }
+  for (const o of options) { const b = el('button', '', o.label); b.type = 'button'; b.onclick = () => send(o.say, 'tapped'); row.append(b); }
   return row;
 };
-function draw(r) {
+function draw(r, seconds) {
+  note('assistant', r.text, '', seconds, shownWith(r));
   const box = el('div', `turn bot ${r.kind}`);
   box.append(el('p', '', r.text));
   for (const a of r.accounts) {
@@ -237,16 +239,36 @@ const READ = 'read-aloud', kept = {  // a private window may refuse to keep anyt
 };
 $('autoread').checked = kept.get() !== 'off';
 
+// ---------- the chat as a file, for testers ----------
+// Made here in the browser: the server keeps no words. DEMO ONLY: it holds the chat and the balances shown, which a real app gives to nobody.
+const HEAD = ['Number', 'Chat', 'Time', 'Who', 'Text', 'Typed, spoken or tapped', 'Seconds to reply', 'Shown with the reply', 'Gemma'];
+const rows = []; let chats = 0, model = '';
+const note = (who, text, how = '', seconds = null, extra = '') => {
+  const now = new Date(), two = n => String(n).padStart(2, '0');
+  const time = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
+  rows.push([rows.length + 1, chats, time, who, text, how, seconds == null ? '' : seconds.toFixed(1), extra, who === 'assistant' ? model : '']);
+};
+const shownWith = r => [...r.accounts.map(a => `${a.name} ${a.number}: ${a.balance}`), ...(r.card ? [r.card.service, ...r.card.rows.map(([k, v]) => `${k}: ${v}`)] : []),
+  ...(r.source ? [`Source: ${r.source.title}`] : []), ...(r.options.length ? [`To tap: ${r.options.map(o => o.label).join(' / ')}`] : [])].join('\n');
+// A text that starts like a formula gets an apostrophe, or Excel would work it out. The mark at the start makes Excel read Amharic.
+const cell = v => { const s = String(v); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replaceAll('"', '""')}"`; };
+$('save').onclick = () => {
+  const a = el('a'), url = URL.createObjectURL(new Blob(['\ufeff' + [HEAD, ...rows].map(r => r.map(cell).join(',')).join('\r\n') + '\r\n'], {type: 'text/csv;charset=utf-8'}));
+  a.href = url; a.download = `chat-${rows.at(-1)[2].replace(' ', '-').replaceAll(':', '')}.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+};
+
 let session = null, busy = false;
 const setBusy = on => { busy = on; $('send').disabled = $('text').disabled = on || !session; };
-async function send(text) {
+async function send(text, how = 'typed') {
   text = text.trim();
   if (!text || busy || !session) return;
   player.stop();
-  add(el('div', 'turn me', text)); $('text').value = ''; setBusy(true);
+  add(el('div', 'turn me', text)); note('customer', text, how); $('save').disabled = false; $('text').value = ''; setBusy(true);
+  const began = performance.now();
   const wait = setTimeout(() => { $('note').textContent = 'መልስ እያዘጋጀሁ ነው…'; }, 700), before = $('note').textContent;  // the chat model needs seconds
-  try { draw(await engine.ask(session, text)); }
+  try { const r = await engine.ask(session, text); draw(r, (performance.now() - began) / 1000); }
   catch (e) {
+    note('assistant', '(no answer)', '', (performance.now() - began) / 1000, e.status === 401 ? 'the session had ended' : `error ${e.status || e.message}`);
     if (e.status === 401) { await login(); $('note').textContent = 'The session ended after 15 minutes. A new one has started; please ask again.'; }
     else $('note').textContent = 'The assistant did not answer. Please try again.';
   }
@@ -255,7 +277,7 @@ async function send(text) {
 }
 async function login() {
   session = await engine.start($('customer').value);
-  player.stop(); $('log').replaceChildren(); setBusy(false);
+  player.stop(); $('log').replaceChildren(); setBusy(false); chats++;
   draw({kind: 'greeting', text: 'ሰላም! ቀሪ ሂሳብዎን ላሳይዎት ወይም ስለ ባንኩ አገልግሎት ጥያቄዎን ልመልስ እችላለሁ።', accounts: [], trace: [],
         options: (starters || [TRY[0][1][0], TRY[1][1][0], TRY[1][1][2]]).map(t => ({label: t, say: t}))});
   $('log').querySelector('.why').remove();
@@ -264,7 +286,7 @@ $('form').onsubmit = e => { e.preventDefault(); send($('text').value); };
 $('customer').onchange = login;
 $('autoread').onchange = e => { kept.set(e.target.checked); if (e.target.checked) player.unlock(); else player.stop(); };
 const showTry = groups => { $('try').replaceChildren(); for (const [title, items] of groups) {
-  const box = el('div'); for (const t of items) { const b = el('button', '', t); b.type = 'button'; b.lang = 'am'; b.onclick = () => send(t); box.append(b); }
+  const box = el('div'); for (const t of items) { const b = el('button', '', t); b.type = 'button'; b.lang = 'am'; b.onclick = () => send(t, 'tapped'); box.append(b); }
   $('try').append(el('h3', '', title), box);
 } };
 showTry(TRY);
@@ -281,7 +303,7 @@ function browserVoice() {  // the browser's own speech service; only for this ma
     rec.onresult = e => { heard = e.results[0][0].transcript; };
     rec.onerror = e => { if (e.error === 'no-speech') $('note').textContent = 'Nothing was heard. Tap the microphone and try again.';
       else micOff('Voice input is not available here. Please type instead.'); };
-    rec.onend = () => { rec = null; pressed(false); if (heard) { $('note').textContent = 'Heard by the browser’s speech service, not by the bank’s model.'; send(heard); } };
+    rec.onend = () => { rec = null; pressed(false); if (heard) { $('note').textContent = 'Heard by the browser’s speech service, not by the bank’s model.'; send(heard, 'spoken'); } };
     try { rec.start(); pressed(true); $('note').textContent = 'Listening… Your browser’s speech service hears this, so use made-up requests only.'; }
     catch { rec = null; micOff('Voice input is not available here. Please type instead.'); }
   };
@@ -321,7 +343,7 @@ function modelVoice() {  // records here, transcribes with the model on the serv
         const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await new Blob(parts).arrayBuffer());
         const r = await fetch(`api/transcribe?session_id=${encodeURIComponent(session)}`, {method: 'POST', body: wav(audio.getChannelData(0), 16000)});
         if (!r.ok) throw r.status;
-        const {text} = await r.json(); $('note').textContent = text ? '' : 'ምንም አልሰማሁም። እባክዎ እንደገና ይሞክሩ።'; if (text) await send(text);
+        const {text} = await r.json(); $('note').textContent = text ? '' : 'ምንም አልሰማሁም። እባክዎ እንደገና ይሞክሩ።'; if (text) await send(text, 'spoken');
       } catch { $('note').textContent = 'ድምፁን ማንበብ አልቻልኩም። እንደገና ይሞክሩ ወይም ይጻፉ።'; }
       $('mic').disabled = false;
     };
@@ -335,11 +357,12 @@ try {
   for (const c of info.customers) { const o = el('option', '', `${c.name} · ${c.about}`); o.value = c.id; $('customer').append(o); }
   $('customer').disabled = false;
   if (info.own_documents) { starters = info.start; showTry([['Try', info.start]]); }
+  model = info.model || ''; $('testers').hidden = !onServer;
   const switches = Object.entries(info.grader_a || {}).map(([what, on]) => [`grade_${what}`, on]);  // for testers, sent with every message
   if (typeof info.check_answer === 'boolean') switches.push(['check_answer', info.check_answer]);
   for (const [name, on] of switches) {
     const label = el('label'), box = el('input'); box.type = 'checkbox'; box.setAttribute('role', 'switch'); box.name = name; box.checked = on;
-    label.append(box, {grade_documents: 'Grader A: bank answers', grade_advice: 'Grader A: money advice', check_answer: 'Answer or say not found'}[name]); $('testers').append(label); $('testers').hidden = false;
+    label.append(box, {grade_documents: 'Grader A: bank answers', grade_advice: 'Grader A: money advice', check_answer: 'Answer or say not found'}[name]); $('save').before(label);
   }
   const lateState = i => {  // the microphone and the voice can arrive while the chat is already open
     if (onServer && i.speech && $('mic').hidden) modelVoice();

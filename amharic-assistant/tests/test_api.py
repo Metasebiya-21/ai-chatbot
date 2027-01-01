@@ -116,3 +116,10 @@ def test_every_element_the_screen_uses_is_on_it():
     import re
     page = client().get("/").text
     assert not set(re.findall(r"\$\('([a-z]+)'\)", page)) - set(re.findall(r'id="([a-z]+)"', page))
+
+
+def test_the_screen_learns_which_gemma_answers():
+    """It goes into the file that a tester saves."""
+    bank = DemoBank(DATA / "demo_bank.json")
+    app = api.create_app(build_assistant(DATA, bank, MemoryAudit()), bank, None, model="version 7")
+    assert TestClient(app).get("/api/demo").json()["model"] == "version 7"

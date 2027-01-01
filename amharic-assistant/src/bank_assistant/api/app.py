@@ -203,9 +203,11 @@ def _switched_on(name: str, default: str) -> bool:
 
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
                voice: TextToSpeech | None = None, on_stop: Callable[[], None] | None = None,
-               grader_a: dict[str, bool] | None = None, check_answer: bool | None = None, warm_up: list[Callable[[], None]] | None = None) -> FastAPI:
+               grader_a: dict[str, bool] | None = None, check_answer: bool | None = None, warm_up: list[Callable[[], None]] | None = None,
+               model: str = "none, only the rules") -> FastAPI:
     """warm_up: what the chat model reads once at the start. Fixed replies work meanwhile, and "ready" says when it is done.
     grader_a: how grader A starts, for each of "documents" and "advice" that has one. It becomes switches on the screen.
+    model: which Gemma answers, for the file that testers can save.
     check_answer: how "answer or say not found" starts, or None when there is no such check."""
 
     @asynccontextmanager
@@ -239,7 +241,7 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
             notes["model"] = "The chat model is still starting, so the first answers can be slow."
         return {"customers": bank.customers(), "ready": warmed.is_set(), "speech": notes.get(speech) == "", "voice": notes.get(voice) == "",
                 "late_note": " ".join(n for n in notes.values() if n),
-                "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start], "grader_a": grader_a or {}, "check_answer": check_answer}
+                "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start], "grader_a": grader_a or {}, "check_answer": check_answer, "model": model}
 
     # DEMO ONLY: picking a customer stands in for the bank app's login. In the real app the
     # customer id must come from the login token, or anyone could read anyone's balance.
@@ -365,9 +367,10 @@ def _default_app() -> FastAPI:
         from bank_assistant.understand import Understanding
         mind = Mind(talker, assistant.documents, assistant.names, Path(prompt).read_text(encoding="utf-8"), float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")), int(os.getenv("ASSISTANT_MIND_ADDON", "0")))
         assistant = Understanding(mind, talker, assistant)
-        return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, adviser) if m])
+        return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, adviser) if m], "trained Gemma")
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
-                      switches, checks, [m.warm_up for m in (talker, assistant.expert, assistant.grader, adviser) if m])
+                      switches, checks, [m.warm_up for m in (talker, assistant.expert, assistant.grader, adviser) if m],
+                      *([f"version {os.getenv('ASSISTANT_GEMMA_VERSION', 'not named')}"] if talker else []))
 
 
 app = _default_app()

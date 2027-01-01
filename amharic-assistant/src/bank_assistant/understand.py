@@ -55,6 +55,9 @@ class Understanding:
         self.mind, self.talker, self._base = mind, talker, base
         self.start, self.who, self.expert, self.grader = base.start, base.who, None, base.grader
 
+    def prepare(self, session: Session) -> None:
+        """The chat was opened. Nothing to read ahead: the pages are the same for every customer, and the first message loads them (Mind.understand)."""
+
     def handle(self, session: Session, text: str) -> Reply:
         start, trace = time.perf_counter(), Trace()
         text = text.strip()
