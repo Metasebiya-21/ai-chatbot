@@ -45,11 +45,12 @@ NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
 
 class Understanding:
-    def __init__(self, mind, talker, base, teller: Teller | None = None) -> None:
+    def __init__(self, mind, talker, base, teller: Teller | None = None, shopping=None) -> None:
         """mind: the model's one call. talker: reads digits and knows what may be said. base: the Assistant this replaces,
         for the parts that stay as they were: the bank, the names, the lost card and the advice."""
         self.mind, self.talker, self._base = mind, talker, base
         self.teller = teller or Teller(talker)
+        self.shopping = shopping  # the shop (shopping.py), or None
         self.feels = True  # off: the big call alone decides, to compare the two
         self.start, self.who, self.expert, self.grader = base.start, base.who, None, base.grader
 
@@ -89,6 +90,8 @@ class Understanding:
             session.offered = ()
         if tapped:
             return self._said(session, text, f"ask | pages: {self.mind.number_of(tapped)}", Reply(ReplyKind.ANSWER, tapped.text, source=tapped))
+        if self.shopping and (done := self.shopping.at_the_card(session, text, trace)):
+            return self._said(session, text, "shop", done)
         if session.task and (done := self._at_the_card(session, text, trace)):
             return done
         return self._understood(session, text, trace)
@@ -188,10 +191,12 @@ class Understanding:
             asked = next(iter(re.findall(r"[^።!?\n]+[?？]", last[1])[-1:]), "").strip()
             with trace.step("feel") as d:
                 try:
-                    mood, aim = self.teller.feel(before, last[0], asked, session.plan is not None)
+                    mood, aim = self.teller.feel(before, last[0], asked, session.plan is not None, **({"place": place} if (place := self.shopping and self.shopping.open(session)) else {}))
                 except FAILED:
                     aim = ""
                 d["feeling"], d["wants"] = mood, aim
+            if aim == "shop" and self.shopping:
+                return self._said(session, before, "shop", self.shopping.reply(session, text, before, trace, mood))
             if aim == "past money":
                 return self._look(session, text, before, trace, mood)
             if aim == "plan":
@@ -212,6 +217,10 @@ class Understanding:
                 except FAILED:
                     pass
                 d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
+        if meant.want == "shop" and self.shopping:
+            reply = self.shopping.reply(session, text, re.sub(OPEN, "", before), trace, mood)
+            reply.options = (*reply.options, replies.RESUME) if session.task else reply.options
+            return self._said(session, before, "shop", reply)
         if meant.want == "look":
             return self._look(session, text, before, trace, mood)
         was_closed, session.closed = session.closed, False

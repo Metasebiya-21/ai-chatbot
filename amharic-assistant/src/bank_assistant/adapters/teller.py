@@ -169,6 +169,7 @@ FIGURES: አሁን በሂሳቡ ያለው፦ 1,500 ብር; የሚቀጥለው �
 SHORT = 5  # words: a message this short may need the one before it ("and for taxis?")
 FEELINGS = ("none", "angry", "frightened", "worried", "sad", "depressed", "ashamed", "hurt", "tired", "suspicious", "confused", "happy")  # one list for the whole project
 AIMS = ("danger", "past money", "plan", "balance", "send", "pay", "stop", "block card", "question", "advice", "chat", "unclear")
+LAST_AIM = AIMS[-1]  # the wishes of other parts go in front of it
 FEEL_GRAMMAR = 'root ::= "feeling: " (%s) " | wants: " (%s)' % tuple(" | ".join(f'"{x}"' for x in xs) for xs in (FEELINGS, AIMS))
 
 FEEL = """A customer of a bank writes to its assistant in the bank's app, in Amharic. The words come from speech recognition and may be misspelt. Write how they feel and what they really want, behind the words.
@@ -316,15 +317,24 @@ def with_kind(line: str) -> str:
 
 
 class Teller:
-    def __init__(self, model, strength: float = 0.0, addon: int = 0) -> None:
+    def __init__(self, model, strength: float = 0.0, addon: int = 0, more: tuple[tuple, ...] = ()) -> None:
+        """more: wishes that another part of the app answers, such as the shop: (name, what it means, examples, what changes in the bank's own text)."""
         self._model, self._strength, self._lora = model, strength, [{"id": addon, "scale": strength}]
+        self._feel, self._feel_grammar = FEEL, FEEL_GRAMMAR
+        for name, means, examples, instead in more:
+            for old, new in instead:
+                self._feel = self._feel.replace(old, new, 1)
+            self._feel = f"{self._feel.replace(f'{LAST_AIM} = ', f'{means}{chr(10)}{LAST_AIM} = ', 1)}\n{examples}"
+            self._feel_grammar = self._feel_grammar.replace(f'"{LAST_AIM}"', f'"{name}" | "{LAST_AIM}"')
 
-    def feel(self, text: str, before: str = "", asked: str = "", planning: bool = False) -> tuple[str, str]:
+    def feel(self, text: str, before: str = "", asked: str = "", planning: bool = False, place: str = "") -> tuple[str, str]:
         """Mood and aim of a message. before: the customer's message just before it. asked: the question the assistant ended with.
-        planning: a budget is being planned. Otherwise a message that can stand alone is heard alone: what came before pulled it to the old subject."""
+        planning: a budget is being planned. Otherwise a message that can stand alone is heard alone: what came before pulled it to the old subject.
+        place: what another part of the app has open, such as a basket.
+        """
         if not (planning or asked or len(text.split()) < SHORT):
             before = ""
-        line = self._say(FEEL, (f"Before: {before}\n" if before else "") + (f"Asked: {asked}\n" if asked else "") + f"Message: {text}", 24, grammar=FEEL_GRAMMAR)
+        line = self._say(self._feel, (f"Open: {place}\n" if place else "") + (f"Before: {before}\n" if before else "") + (f"Asked: {asked}\n" if asked else "") + f"Message: {text}", 24, grammar=self._feel_grammar)
         said = details(line)
         return said.get("feeling", "none"), said.get("wants", "unclear")
 
@@ -357,7 +367,7 @@ class Teller:
         return [(" ".join(w for w in words if w in reply), v) for words, v in listed if any(w in reply for w in words)]
 
     def warm_up(self) -> None:
-        for system in (FEEL, READ, PLAN, EXPLAIN, NAMES):
+        for system in (self._feel, READ, PLAN, EXPLAIN, NAMES):
             self._say(system, "Message: ሰላም", 1)
 
     def _say(self, system: str, text: str, max_tokens: int, **more) -> str:

@@ -365,9 +365,16 @@ def _default_app() -> FastAPI:
         from bank_assistant.adapters.teller import Teller
         from bank_assistant.understand import Understanding
         mind = Mind(talker, assistant.documents, assistant.names, Path(prompt).read_text(encoding="utf-8"), strength := float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")), addon := int(os.getenv("ASSISTANT_MIND_ADDON", "0")))
-        teller = Teller(talker, strength, addon)
-        assistant = Understanding(mind, talker, assistant, teller)
-        return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, teller, adviser) if m])
+        shopping, more = None, ()
+        if _switched_on("ASSISTANT_SHOP", "off"):
+            from bank_assistant.adapters import shopper
+            from bank_assistant.adapters.demo_shop import DemoShop
+            from bank_assistant.shopping import Shopping
+            shopping = Shopping(DemoShop(data / "demo_shop.json"), shopper.Shopper(talker, strength, addon), talker, bank)
+            more = ((shopper.AIM, shopper.MEANS, shopper.EXAMPLES, shopper.INSTEAD),)
+        teller = Teller(talker, strength, addon, more)
+        assistant = Understanding(mind, talker, assistant, teller, shopping)
+        return create_app(assistant, bank, speech, voice, talker.close, switches, checks, [m.warm_up for m in (mind, teller, shopping, adviser) if m])
     return create_app(assistant, bank, speech, voice, talker.close if talker else None,
                       switches, checks, [m.warm_up for m in (talker, assistant.expert, assistant.grader, adviser) if m])
 

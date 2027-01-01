@@ -180,6 +180,14 @@ function draw(r) {
     }
     box.append(list);
   }
+  if (r.products) {
+    const list = el('dl', 'card rows');
+    for (const p of r.products) {
+      const row = el('div'), what = el('dt', '', p.name), price = el('dd', '', p.price); what.append(el('small', '', [p.about, p.store].join(' · ')));
+      if (p.was) price.append(el('small', '', `በፊት ${p.was}`)); row.append(what, price); list.append(row);
+    }
+    box.append(list);
+  }
   if (r.source) box.append(el('p', 'src', `ምንጭ፦ ${r.source.title} · ${r.source.version}`));
   if (r.options.length) box.append(optionRow(r.options));
   if (voiceOn && r.reply_id) {

@@ -66,6 +66,16 @@ above the text box do the same for the first grader while the app runs. On 4 CPU
 After a start, `GET /api/demo` says `"ready": true` once the model has read its instructions and the titles, about a minute without a GPU.
 
 
+## The shop (first try, off by default)
+
+With `ASSISTANT_SHOP=on` beside `ASSISTANT_UNDERSTAND=on` the same assistant also finds, compares and prepares to buy things, and says
+what stays in the account. The short call that hears the wish gets one more word, `shop`; the shop has its own two short calls
+(`adapters/shopper.py`), its look-up, basket and sums (`shop.py`) and the checks around them (`shopping.py`). "Can I afford it" uses the
+figures of `planning.py`. Buying and cancelling an order stop at a card that only a yes in the very next message confirms, and nothing is
+bought. Products, stores and orders are made up (`data/demo_shop.json`, `adapters/demo_shop.py`). The Amharic is Claude's and has not been
+checked by a native speaker. Start llama-server with `--cache-ram 2048`: with 1024 the instructions of the added calls push each other out
+and now and then an answer takes 40 seconds longer.
+
 ## The customer's own transactions
 
 With `ASSISTANT_UNDERSTAND=on` the assistant answers questions such as "how much did I spend this month", "compare it with

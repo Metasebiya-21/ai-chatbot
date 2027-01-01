@@ -126,6 +126,7 @@ class Reply:
     options: tuple[Option, ...] = ()
     card: Card | None = None
     transactions: tuple[Transaction, ...] = ()
+    products: tuple[Any, ...] = ()  # things from the shop, shown as a list (shop.Product)
     balances: bool = False  # show what was left after each transaction
     trace: list[dict[str, Any]] = field(default_factory=list)
 
@@ -153,6 +154,7 @@ class Session:
     talked: str = ""  # the one registered name in the last reply about transactions
     asking: str = ""  # whose payment the last reply asked about
     plan: Any = None  # the budget that is being planned (planning.Plan)
+    shop: Any = None  # the basket and the list shown last (shop.Visit)
     figures: bool = False  # the customer's own transactions are in this chat, so no reply of it may be cached for others
     explaining: bool = False  # the last reply explained the knowledge base, so a short message goes on with it
     misses: int = 0  # requests in a row that were not understood or not answered
