@@ -25,9 +25,12 @@ from bank_assistant.adapters.gemma import WAYS as WAYS_SAID
 from bank_assistant.adapters.mind import Meant, shorten
 from bank_assistant.adapters.oracle import NOT_THERE
 
-# "It was sent", "I paid", "the card is blocked": nothing here can do that, so such a sentence is never shown, however sure the model is.
+# "It was sent", "I paid", "it arrived", "the card is blocked": nothing here can do that, so such a sentence is never shown, however sure
+# the model is. "Arrived" and "went" are also said of people, so they count only about money or as a yes.
+ARRIVED = r"(?:ደር[ሷሶሰ]\w*ል|ደረሰ|ሄዷል|ሄደ|ገብቷል|ገባ)(?!\w|\?)"
 DONE = re.compile(r"(?<!\w)(?:ተል[ከኳክኮ]\w*ል|ተላ[ከክ]\w*ል|ተከፍ[ለሏ]\w*ል|ታግ[ደዷ]\w*ል|ተፈ[ጽፅ][ሟመ]\w*ል|ተዛው[ሯረ]\w*ል|ተላል[ፏፈ]\w*ል"
-                  r"|(?:ል[ኬከ]|ከፍ[ዬያለ]|አግ[ጄደ])\w*(?:ለሁ|ናል))(?!\w|\?)")
+                  r"|(?:ል[ኬከ]|ከፍ[ዬያለ]|አግ[ጄደ])\w*(?:ለሁ|ናል)|እኔ (?:የ)?(?:ላክሁ|ላኩ|ከፈልኩ|ከፈልሁ|አገድኩ|አገድሁ)\w*)(?!\w|\?)"
+                  r"|^አዎን?[፣,። ]+(?:[^።?!]* )?" + ARRIVED + r"|(?:ገንዘብ|ገንዘቡ|ብር|ብሩ|ክፍያው)\w* (?:[^።?!]* )?" + ARRIVED)
 
 KINDS = {"send": "transfer", "bill": "bill", "airtime": "airtime"}
 WAYS = {"this bank": flows.OWN, "other bank": flows.OTHER, "phone": flows.PHONE, "wallet": flows.WALLET}
