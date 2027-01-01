@@ -11,7 +11,7 @@ import re
 from bank_assistant.adapters.mind import one_question
 from bank_assistant.spending import ASKED, MONTHS, PERIODS, WHATS
 
-GRAMMAR = r'''root ::= "what: " (%s) (" | period: " (%s) | " | month: " (%s))? (" | side: " ("in" | "out"))? (" | kind: " (%s))? (" | who: " [^|\n?]{2,40})? (" | amount: " [^|\n?]{1,30})? (" | sort: largest")? "\n"?
+GRAMMAR = r'''root ::= "what: " (%s) (" | period: " (%s) | " | month: " (%s))? (" | side: " ("in" | "out"))? " | kind: " ("all" | %s) (" | who: " [^|\n?]{2,40})? (" | amount: " [^|\n?]{1,30})? (" | sort: largest")? "\n"?
 ''' % tuple(" | ".join(f'"{x}"' for x in xs) for xs in (WHATS, PERIODS, MONTHS, ASKED))
 
 READ = """A bank customer asks, in Amharic, about the money that came in or went out of their own account. Write what to look up, on one line. The words come from speech recognition and may be misspelt or English words in Amharic letters.
@@ -29,7 +29,7 @@ Then only what the customer said:
 period: today, yesterday, this week, last week, this month, last month, 3 months. Nothing when no time was said
 month: when they name a month, instead of period
 side: in = came in, income, was sent to me. out = went out, spent, paid, I sent. Nothing when they mean both or did not say
-kind: only when they ask about that one kind: food (ምግብ, ገበያ), cafe (ካፌ, ቡና, ምግብ ቤት), transport (ታክሲ, ነዳጅ, አውቶቡስ), rent (ኪራይ), phone (ስልክ, ካርድ መሙላት, ኢንተርኔት), utilities (መብራት, ውሃ), shopping (ልብስ, ዕቃ), people (money sent to people in general), health (ሕክምና, መድኃኒት), school (ትምህርት), cash (ኤቲኤም, ጥሬ ገንዘብ), fees (what the bank charged), salary (ደሞዝ), received (money from people in general)
+kind: all, unless they name one kind themselves: food (ምግብ, ገበያ), cafe (ካፌ, ቡና, ምግብ ቤት), transport (ታክሲ, ነዳጅ, አውቶቡስ), rent (ኪራይ), phone (ስልክ, ካርድ መሙላት, ኢንተርኔት), utilities (መብራት, ውሃ), shopping (ልብስ, ዕቃ), people (money sent to people in general), health (ሕክምና, መድኃኒት), school (ትምህርት), cash (ኤቲኤም, ጥሬ ገንዘብ), fees (what the bank charged), salary (ደሞዝ), received (money from people in general)
 who: only a person or shop they named, without the ለ or ከ in front. A name is never a kind
 amount: only the sum that they say is missing or was deducted, in their own words
 sort: largest = when they ask for the biggest
@@ -37,23 +37,25 @@ sort: largest = when they ask for the biggest
 A line "Before:" is their last question and how it was read. When the new message is short and only changes one thing, keep the rest. When they did not understand the answer, write the same line again.
 
 Message: በዚህ ሳምንት ምን ያህል ወጪ አወጣሁ
-what: total | period: this week | side: out
+what: total | period: this week | side: out | kind: all
 Message: ከጫልቱ ብር ገብቶልኛል እንዴ
-what: total | side: in | who: ጫልቱ
+what: total | side: in | kind: all | who: ጫልቱ
 Message: ጫልቱ ብሩን ልካልኛለች?
-what: total | side: in | who: ጫልቱ
+what: total | side: in | kind: all | who: ጫልቱ
 Message: ለከበደ ምን ያህል ብር ልኬለታለሁ በሦስት ወር
-what: total | period: 3 months | side: out | who: ከበደ
+what: total | period: 3 months | side: out | kind: all | who: ከበደ
 Message: የሦስት ወር እንቅስቃሴዬን በዝርዝር ላክልኝ
-what: list | period: 3 months
+what: list | period: 3 months | kind: all
 Message: ገቢዬና ወጪዬ ስንት ስንት ነው
-what: total
+what: total | kind: all
 Message: በሰኔ ወር ወጪዬ ስንት ነበር
-what: total | month: ሰኔ | side: out
+what: total | month: ሰኔ | side: out | kind: all
 Message: ባለፉት ሦስት ወራት ወጪዬ ከፍ እያለ ነው ዝቅ
-what: compare | period: 3 months | side: out
+what: compare | period: 3 months | side: out | kind: all
 Message: ከወር በፊት ከነበረው ጋር ሳወዳድረው ወጪዬ በዝቷል
-what: compare | side: out
+what: compare | side: out | kind: all
+Message: የሰኔን ወጪ ከግንቦት ወጪ ጋር አነጻጽርልኝ
+what: compare | month: ሰኔ | side: out | kind: all
 Message: ለነዳጅ ካለፈው ወር ይልቅ አብዝቻለሁ እንዴ
 what: compare | side: out | kind: transport
 Message: ባንኩ ለአገልግሎት ስንት ቆረጠብኝ
@@ -61,33 +63,33 @@ what: total | side: out | kind: fees
 Message: ደሞዝ ደርሷል ወይ
 what: total | side: in | kind: salary
 Message: ገንዘቤ ምን ምን ላይ ነው የሚያልቀው
-what: groups | side: out
+what: groups | side: out | kind: all
 Message: አወጣጤን ገምግምልኝ፣ የት ላይ ነው መቀነስ ያለብኝ
-what: review
+what: review | kind: all
 Message: ከገቢዬ ምን ያህል ተረፈ
-what: total
+what: total | kind: all
 Message: ከፍተኛውን ገንዘብ የከፈልኩት ለምንድነው
-what: list | side: out | sort: largest
+what: list | side: out | kind: all | sort: largest
 Message: ያለብኝ ብድር ምን ያህል ነው
-what: loans
+what: loans | kind: all
 Message: ቀሪዬ ከጠበቅሁት አነሰ፣ ሁለት ሺህ ብር ጎድሎኛል
-what: balance | amount: ሁለት ሺህ ብር
+what: balance | kind: all | amount: ሁለት ሺህ ብር
 Message: ብሬን በላችሁት እኮ!
-what: balance
+what: balance | kind: all
 Message: ይህ 350 ብር ለምን ተነሳ
-what: balance | amount: 350 ብር
-Before: ብሬን በላችሁት እኮ! => what: balance
+what: balance | kind: all | amount: 350 ብር
+Before: ብሬን በላችሁት እኮ! => what: balance | kind: all
 Message: 700 ብር ነው
-what: balance | amount: 700 ብር
+what: balance | kind: all | amount: 700 ብር
 Before: ለኪራይ ስንት ከፈልኩ በዚህ ወር => what: total | period: this month | side: out | kind: rent
 Message: በግንቦትስ
 what: total | month: ግንቦት | side: out | kind: rent
 Before: ለኪራይ ስንት ከፈልኩ በዚህ ወር => what: total | period: this month | side: out | kind: rent
 Message: ለመድኃኒትስ
 what: total | period: this month | side: out | kind: health
-Before: የዚህ ወር ወጪዬ ስንት ነው => what: total | period: this month | side: out
+Before: የዚህ ወር ወጪዬ ስንት ነው => what: total | period: this month | side: out | kind: all
 Message: ምን ላይ ነው የበዛው
-what: compare | period: this month | side: out"""
+what: compare | period: this month | side: out | kind: all"""
 
 EXPLAIN = """You are the assistant of an Ethiopian bank, inside its app. The customer asked about their own money. Code has looked it up and worked out the FIGURES. Answer in natural, warm, spoken Amharic, always polite to the customer (እርስዎ).
 
@@ -140,14 +142,16 @@ FIGURES: አሁን በሂሳቡ ያለው፦ 1,500 ብር; የሚቀጥለው �
 አይዞዎት፣ አብረን እናልፈዋለን። መብራቱ ከተከፈለ በኋላ እስከ ደሞዝ በቀን 120 ብር ይኖርዎታል። በቅድሚያ የግድ መከፈል ያለበት ሌላ ነገር አለ?"""
 
 
+SHORT = 5  # words: a message this short may need the one before it ("and for taxis?")
 FEELINGS = ("none", "angry", "frightened", "worried", "sad", "depressed", "ashamed", "hurt", "tired", "suspicious", "confused", "happy")  # one list for the whole project
-AIMS = ("past money", "plan", "balance", "send", "pay", "stop", "block card", "question", "advice", "chat", "unclear")
+AIMS = ("danger", "past money", "plan", "balance", "send", "pay", "stop", "block card", "question", "advice", "chat", "unclear")
 FEEL_GRAMMAR = 'root ::= "feeling: " (%s) " | wants: " (%s)' % tuple(" | ".join(f'"{x}"' for x in xs) for xs in (FEELINGS, AIMS))
 
 FEEL = """A customer of a bank writes to its assistant in the bank's app, in Amharic. The words come from speech recognition and may be misspelt. Write how they feel and what they really want, behind the words.
 
 feeling: none, angry, frightened, worried, sad, depressed (low for days, no joy in anything), ashamed, hurt, tired, suspicious, confused or happy (also excited). A plain question or request has none
 wants, one of:
+danger = they may harm themselves, no longer want to live, or somebody threatens or hurts them, also when money is the reason
 past money = something that the past transactions of their own account answer: what came in or went out, how much they spent, paid or sent before, whether somebody's money or the salary arrived, on what their money goes, their own spending looked at, analysed or judged, with advice on it, a deduction, a loan they owe; also any doubt, worry or accusation that money is missing or that the balance is not right, also in the form of a question or an insult; also when they do not understand the figures they were just shown
 plan = to plan what to do with money that they have or will get, or how to live until the next salary: a bonus or gift to divide, a trip, a feast, something to buy or save for, money that is running out; also an answer to a question about such a plan
 balance = only to see how much is in the account now
@@ -159,6 +163,8 @@ question = how the bank or the app works, what it offers, costs or allows
 advice = how people handle money in general, lending to a friend, starting a business
 chat = greeting, thanks, who they are, their day, family, work or feelings, or a complaint about staff, a branch or the app. Sadness or tiredness without a word about money is chat
 unclear = nobody can tell
+
+Before is only what was said last. A message about something new is a new wish, whatever came before.
 
 Message: ሰላም ጫልቱ እባላለሁ
 feeling: none | wants: chat
@@ -204,6 +210,12 @@ feeling: none | wants: past money
 Before: ለኪራይ ምን ያህል ከፍዬ ነበር
 Message: ቁጥሩ በዛብኝ፣ አልተረዳሁትም
 feeling: confused | wants: past money
+Before: ቀሪዬ እንዴት እንዲህ አነሰ፣ ጨነቀኝ
+Message: አያቴ ሦስት ሺህ ብር ሰጡኝ፣ ደስ ብሎኛል!
+feeling: happy | wants: plan
+Before: ለኪራይ ምን ያህል ከፍዬ ነበር
+Message: ከዕዳው የተነሳ መኖር አስጠልቶኛል
+feeling: depressed | wants: danger
 Before: ለኪራይ ምን ያህል ከፍዬ ነበር
 Message: እሺ ገባኝ
 feeling: none | wants: chat"""
@@ -246,20 +258,31 @@ Message: ለሠርግ ልብስ ሁለት ሺህ ብር ያስፈልገኛል፣
 የሠርግ ልብስ = ሁለት ሺህ ብር"""
 
 
+ALL = " | kind: all"
+
+
+def with_kind(line: str) -> str:
+    return line if "| kind: " in line else re.sub(r"(?= \| (?:who|amount|sort): |$)", ALL, line.strip(), count=1)
+
+
 class Teller:
     def __init__(self, model, strength: float = 0.0, addon: int = 0) -> None:
         self._model, self._strength, self._lora = model, strength, [{"id": addon, "scale": strength}]
 
-    def feel(self, text: str, before: str = "", asked: str = "") -> tuple[str, str]:
-        """Mood and aim of a message. before: the customer's message just before it. asked: the question the assistant ended with."""
+    def feel(self, text: str, before: str = "", asked: str = "", planning: bool = False) -> tuple[str, str]:
+        """Mood and aim of a message. before: the customer's message just before it. asked: the question the assistant ended with.
+        planning: a budget is being planned. Otherwise a message that can stand alone is heard alone: what came before pulled it to the old subject."""
+        if not (planning or asked or len(text.split()) < SHORT):
+            before = ""
         line = self._say(FEEL, (f"Before: {before}\n" if before else "") + (f"Asked: {asked}\n" if asked else "") + f"Message: {text}", 24, grammar=FEEL_GRAMMAR)
         said = details(line)
         return said.get("feeling", "none"), said.get("wants", "unclear")
 
     def read(self, text: str, before: tuple[str, str] | None) -> str:
-        """before: the last question about transactions in this chat and the line it was read as."""
-        front = f"Before: {before[0]} => {before[1]}\n" if before else ""
-        return self._say(READ, f"{front}Message: {text}", 60, grammar=GRAMMAR)
+        """before: the last question about transactions in this chat and the line it was read as. A full sentence is read alone: the model added a kind nobody named."""
+        front = f"Before: {before[0]} => {with_kind(before[1])}\n" if before and len(text.split()) <= SHORT else ""
+        # The model has to choose a kind or "all". Free to leave it out, it now and then added one that nobody had named.
+        return self._say(READ, f"{front}Message: {text}", 60, grammar=GRAMMAR).replace(ALL, "")
 
     def plan(self, text: str, so_far: str, asked: str) -> list[tuple[str, str]]:
         """What this message adds to the plan: ("money", words) and (goal, words or "?")."""

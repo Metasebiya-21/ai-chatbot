@@ -187,7 +187,7 @@ class Understanding:
             asked = next(iter(re.findall(r"[^።!?\n]+[?？]", last[1])[-1:]), "").strip()
             with trace.step("feel") as d:
                 try:
-                    mood, aim = self.teller.feel(before, last[0], asked)
+                    mood, aim = self.teller.feel(before, last[0], asked, session.plan is not None)
                 except FAILED:
                     aim = ""
                 d["feeling"], d["wants"] = mood, aim
