@@ -312,23 +312,22 @@ class Understanding:
 
     def _small_talk(self, reply: str, asked: str, theirs: str) -> tuple[str | None, str]:
         """What small talk says about the bank must be known too. A sentence that is not is left out, and the customer is told so."""
-        kept, out = [], []
-        for sentence in SENTENCES.findall(reply):
-            if not (sentence := sentence.strip()):
-                continue
-            if sentence[-1] not in "?？" and not NOT_THERE.match(sentence):
-                try:
-                    stands, sure = self.mind.stands(sentence, asked, theirs)
-                except FAILED:
-                    return None, "failed"
+        sentences = [s.strip() for s in SENTENCES.findall(reply) if s.strip()]
+        questions = [s for s in sentences if s[-1] in "?？"]
+        kept = [s for s in sentences if s not in questions]
+        open_, notes, out = [s for s in kept if not NOT_THERE.match(s)], [], False
+        try:
+            while open_ and (found := self.mind.claim(open_, asked)) is not None:  # the strongest claim first, then what is left
+                sentence = open_.pop(found)
+                stands, sure = self.mind.stands(sentence, asked, theirs)
+                notes.append(sure)
                 if not stands:
-                    out.append(sure)
-                    continue
-            kept.append(sentence)
-        if not out:
-            return reply, "small talk"
-        questions = [s for s in kept if s[-1] in "?？"]
-        return " ".join([*(s for s in kept if s not in questions), replies.NOT_CERTAIN, *questions]), f"left out: {'; '.join(out)}"
+                    kept.remove(sentence)
+                    out = True
+        except FAILED:
+            return None, "failed"
+        said = "; ".join(["small talk", *notes])
+        return (" ".join([*kept, replies.NOT_CERTAIN, *questions]), f"{said}: left out") if out else (reply, said)
 
     # ---------- transfers, bills and airtime: the steps in flows.py ----------
 

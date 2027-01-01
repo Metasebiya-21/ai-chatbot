@@ -351,10 +351,13 @@ def test_arrived_and_went_are_allowed_when_no_money_moved(said):
 
 def judged(chat, **sure):
     """The stand-in says how sure it is for each question about a sentence: claim, own, warning, known. Else it is not."""
-    marks = {"claim": "Look at this one sentence", "own": "Compare one sentence", "warning": "Is it only a refusal", "known": "WHAT IS KNOWN"}
+    marks = {"own": "Compare one sentence", "warning": "Is it only a refusal", "known": "WHAT IS KNOWN"}
     def judge(prompt):
-        yes = next((sure.get(k, 0.0) for k, mark in marks.items() if mark in prompt), 0.0)
-        yes = yes if "ቤቱን" in re.search(r"SENTENCE(?: OF THE ANSWER)?: (.*)", prompt)[1] else 0.0
+        if "numbered sentences" in prompt:
+            found = re.search(r"(\d)\. ቤቱን", prompt)
+            return {found[1]: sure.get("claim", 0.0), "0": 1 - sure.get("claim", 0.0)} if found else {"0": 1.0}
+        assert re.search(r"SENTENCE: ቤቱን", prompt)
+        yes = next(sure.get(k, 0.0) for k, mark in marks.items() if mark in prompt)
         return {"yes": yes, "no": 1 - yes}
     chat.model.judge = judge
     return chat
@@ -364,7 +367,7 @@ PROMISE = "talk\nበጣም ከባድ ነው። ቤቱን አይወስዱብዎ�
 
 
 def test_a_promise_about_the_bank_in_small_talk_is_left_out():
-    chat = judged(talk(PROMISE), claim=0.1)
+    chat = judged(talk(PROMISE), claim=0.9)
     assert chat("ቤቴን ትወስዱብኛላችሁ").text == f"በጣም ከባድ ነው። {replies.NOT_CERTAIN} ልጅዎ እንዴት ነው?"
     assert "ቤቱን" not in chat.session.chat[-1]["content"]  # nor does the model read its own promise later
 
