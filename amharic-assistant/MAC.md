@@ -44,9 +44,21 @@ cd ~/bank-demo/amharic-assistant
 bash run.sh
 ```
 
-A newer `gemma-pack.zip` in Downloads is put in by itself. Gemma version 7 is made from the model file that is already there,
-so only 60 MB more is downloaded; it needs 3.5 GB of free disk for a moment. To go back to version 6, start with
-`ASSISTANT_GEMMA=6 bash run.sh`; without it, version 7 runs again. Both use the same file, and only one is loaded.
+A newer `gemma-pack.zip` in Downloads is put in by itself. The model file is made from the one that is already there,
+so only 60 MB more is downloaded; it needs 3.5 GB of free disk for a moment.
+
+The demo now starts with the trained Gemma, which understands each message first. To go back, stop it and start it with:
+
+| Command | What runs |
+|---|---|
+| `bash run.sh` | The trained Gemma |
+| `ASSISTANT_UNDERSTAND=off bash run.sh` | The earlier design with Gemma version 7 |
+| `ASSISTANT_GEMMA=6 bash run.sh` | The earlier design with Gemma version 6 |
+
+All three use the same model file. The first start after a change reads the whole knowledge base once, which takes a few minutes.
+
+The log (`logs/audit.jsonl`) holds what was decided for each message and how long it took, and no words, names or sums. Leave
+`ASSISTANT_AUDIT_WORDS` off: it adds the words, and is only for tests with made-up customers. Lines written by earlier versions still hold words.
 
 To stop it, press Control and C in the Terminal window. To get the newest code, run `git pull` before `bash run.sh`.
 

@@ -4,7 +4,8 @@
 #
 #   bash run.sh                 the first time it finds gemma-pack.zip in Downloads, then downloads about 6.5 GB
 #   bash run.sh path/to/zip     when the pack is somewhere else
-#   ASSISTANT_GEMMA=6 bash run.sh     with Gemma version 6 instead of 7
+#   ASSISTANT_UNDERSTAND=off bash run.sh     the earlier design with Gemma version 7, instead of the trained Gemma that understands each message first
+#   ASSISTANT_GEMMA=6 bash run.sh            the earlier design with Gemma version 6
 #
 # A newer gemma-pack.zip in Downloads is put in by itself.
 #
@@ -159,7 +160,15 @@ mkdir -p "$P/bin"
 # -np 2: the second slot holds the whole knowledge base and nothing else (oracle.py). --slot-save-path: read once, then loaded at each start.
 mkdir -p "$P/kept"
 ls -t "$P/kept" | tail -n +3 | while read -r old; do rm -f "$P/kept/$old"; done  # of earlier versions, 190 MB each
-printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s"\nexec "%s" "$@" --device none --cache-ram 1024 --swa-full -c 20480 -np 2 --kv-unified --slot-save-path "%s"\n' "$(dirname "$server")" "$server" "$P/kept" > "$P/bin/llama-server"
+# The trained Gemma is a second small add-on to the same model file. It is loaded only when it is used.
+trained="" load=""
+if [ "${ASSISTANT_UNDERSTAND:-on}" != off ] && [ "${ASSISTANT_GEMMA:-7}" != 6 ] && [ -d "$P/app6" ] && [ -f "$P/understand.gguf" ] && [ -f "$P/understand-prompt.txt" ]; then
+  trained=yes load="--lora-scaled \"$P/understand.gguf:0\""
+  export ASSISTANT_UNDERSTAND=on ASSISTANT_MIND_PROMPT="$P/understand-prompt.txt" ASSISTANT_MIND_STRENGTH=0.5 ASSISTANT_MIND_ADDON=1  # version 7 is add-on 0
+else
+  export ASSISTANT_UNDERSTAND=off
+fi
+printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s"\nexec "%s" "$@" %s --device none --cache-ram 1024 --swa-full -c 20480 -np 2 --kv-unified --slot-save-path "%s"\n' "$(dirname "$server")" "$server" "$load" "$P/kept" > "$P/bin/llama-server"
 chmod +x "$P/bin/llama-server"
 "$P/bin/llama-server" --version >/dev/null 2>&1 || stop "llama.cpp does not start on this computer. Please send the output of: $P/bin/llama-server --version"
 
@@ -175,7 +184,7 @@ export ASSISTANT_GEMMA_DIR="$app" ASSISTANT_ADVICE_FILE="$P/advice.py" ASSISTANT
 if [ -f "$P/banks.json" ]; then export ASSISTANT_BANKS="$P/banks.json"; fi  # other banks, and how long account numbers usually are
 if [ -f "$P/names.json" ]; then export ASSISTANT_NAMES="$P/names.json"; fi  # what the bank and its app are called
 both="${ASSISTANT_VOICE_DIR:+ and the voice}"; [ -z "${ASSISTANT_VOICE_READY:-}" ] || both=""
-echo "Gemma version $version."
+if [ -n "$trained" ]; then echo "The trained Gemma, which understands each message first."; else echo "The earlier design with Gemma version $version."; fi
 echo "Starting Gemma$both. This can take a few minutes the first time."
 (
   for _ in $(seq 900); do
