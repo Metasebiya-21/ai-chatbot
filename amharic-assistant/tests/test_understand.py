@@ -25,8 +25,8 @@ class Model:
     def __init__(self, *said):
         self.said, self.asked = list(said), []
 
-    def complete(self, messages, max_tokens, scale, slot, grammar, lora):
-        assert grammar == GRAMMAR
+    def complete(self, messages, max_tokens, scale, slot, grammar=None, lora=None):
+        assert grammar == GRAMMAR and slot == 1 or not scale and slot == 0
         self.asked.append(messages)
         return self.said.pop(0)
 
@@ -280,6 +280,25 @@ def test_the_log_keeps_no_words_names_or_sums():
     chat("ለአበበ 18450 ብር ላክ")
     kept = str(chat.audit.entries)
     assert not re.search(r"[ሀ-፿]", kept) and "18450" not in kept and "777" not in kept and "'want': 'send'" in kept
+
+
+def test_before_it_says_not_told_it_looks_back():
+    chat = talk("talk\nሰላም!", "talk\nስለ ሥራዎ አልነገሩኝም።", "1", "talk\nልብስ ሰፊ ነዎት።")
+    chat("ልብስ ሰፊ ነኝ")
+    assert chat("ሥራዬ ምን ነበር").text == "ልብስ ሰፊ ነዎት።"
+    assert "ያሉት = ልብስ ሰፊ ነኝ" in chat.model.asked[-1][-1]["content"]
+
+
+def test_what_nobody_said_stays_not_told():
+    chat = talk("talk\nሰላም!", "talk\nስለ እናትዎ አልነገሩኝም።", "0")
+    chat("ልብስ ሰፊ ነኝ")
+    assert chat("እናቴ ማን ትባላለች").text == "ስለ እናትዎ አልነገሩኝም።"
+
+
+def test_what_is_left_over_is_no_invented_number():
+    chat = talk("talk\nእሺ።", "talk\nየሚቀረው 480000 ብር ነው።")
+    chat("በጀቴ 900000 ብር ነው ባጃጁ 420000")
+    assert "480000" in chat("ስንት ይቀረኛል").text
 
 
 def test_only_a_list_of_what_one_can_do_is_an_overview():

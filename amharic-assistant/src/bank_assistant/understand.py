@@ -40,7 +40,10 @@ FAILED = (OSError, RuntimeError, KeyError, ValueError)
 # "not", "wrong", "but", "wait": no yes to money when one of these is in it.
 AGAINST = re.compile(r"(?:^|\s)(?:አይ|አይደለም|ግን|ቆይ|ቆዪ|ቆዩ|ገና|በኋላ|ብቻ)(?=\W|$)|ስህተት|ተሳስ|ሳይሆን|አይደለ|አልፈልግ|ይቅር|ከሆነ|[?？]|ወይ(?=\W|$)|ወይስ")
 SENTENCES = re.compile(r"[^።!?？]+[።!?？]?")
+# The model says that it was not told, did not hear or does not remember.
+NOT_TOLD = re.compile(r"አልነገሩ|አልጠቀሱ|አልተነገረ|አልሰማሁ|አልገባኝ|አላስታው|አላውቅም")
 OPEN = re.compile(r"^\[open:.*?\] ")
+LOOK = 80  # earlier messages that are searched
 NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
 
@@ -206,6 +209,8 @@ class Understanding:
                 except FAILED:
                     pass
                 d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
+        if meant.want in ("talk", "again") and NOT_TOLD.search(meant.reply):
+            meant = self._look_back(session, text, before, trace) or meant
         was_closed, session.closed = session.closed, False
         for key, value in meant.facts:
             said = re.sub(OPEN, "", before)
@@ -215,6 +220,25 @@ class Understanding:
         if session.task and meant.want in ("talk", "ask", "again", "balance", "advice", "person", "block"):
             reply.options = (*reply.options, replies.RESUME)
         return self._said(session, before, meant.line, reply)
+
+    def _look_back(self, session: Session, text: str, before: str, trace: Trace) -> Meant | None:
+        """Before it says "you have not told me": find the customer's own earlier messages that answer this, and ask again with them in front."""
+        said = [re.sub(OPEN, "", m["content"]) for m in session.chat if m["role"] == "user"][-LOOK:]
+        if not said:
+            return None
+        with trace.step("look back") as d:
+            try:
+                found = self.mind.where(text, said)
+                d["found"] = len(found)
+                if not found:
+                    return None
+                facts = session.notes.shown(text)[len("[memory: "):-len("] ")]
+                quoted = "; ".join([*filter(None, [facts]), *(f"ያሉት = {m[:80]}" for m in found)])
+                meant = self.mind.understand(session.chat, f"[memory: {quoted}] {before}")
+            except FAILED:
+                return None
+            d["want"] = meant.want
+        return meant if meant.want == "talk" and not NOT_TOLD.search(meant.reply) else None
 
     def _answers(self, session: Session, text: str, meant: Meant) -> bool:
         """Does this message bring the open request any further?"""
@@ -299,7 +323,8 @@ class Understanding:
         if (instead := self.talker.allowed(history, reply)) and not self.talker.only_talk(instead, reply):
             return instead, "not allowed to say that"
         if meant.want != "ask":
-            new = self.talker.numbers(reply) - self.talker.numbers(told + " . ".join(m["content"] for m in history)) - {1, 2}
+            known = self.talker.numbers(told + " . ".join(m["content"] for m in history))
+            new = self.talker.numbers(reply) - known - {1, 2} - {a + b for a in known for b in known} - {a - b for a in known for b in known}  # what is left over
             return (None, "a number that nobody said") if new else self._small_talk(reply, history[-1]["content"], theirs)
         try:
             holds, sure = self.mind.holds(reply, meant.pages, told)
