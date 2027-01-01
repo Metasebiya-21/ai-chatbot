@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from bank_assistant import planning, replies, spending
+from bank_assistant import named, planning, replies, spending
 from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.adapters.demo_transactions import made_up
 from bank_assistant.adapters.mind import one_question
@@ -173,3 +173,21 @@ def test_rent_that_is_still_due_is_kept_aside():
     early = date(2026, 12, 10)  # 1 Tahsas: rent comes on the 2nd
     rows = made_up("selam", early, Decimal("9000"))
     assert ("የቤት ኪራይ", Decimal(7500)) in planning.still_due(rows, early, planning.next_salary(rows, early))
+
+
+def test_a_name_must_be_in_the_data_and_its_sum_must_be_its_own():
+    found = look_up(Look("balance", amount="1012"), ROWS, TODAY, Decimal("18450.75"))
+    wrong = lambda *names, told="", about="": named.wrong(list(names), found.facts, found.rows, told, about)
+    assert not wrong(("አልማዝ", "1,000"), ("የሰፈር ሱቅ", "890"), ("ሰፈር ሱቅ", ""))
+    assert wrong(("ጥሩ", "1,000")) == wrong(("አልማዛ", "")) == "a name that is not in the data"
+    assert wrong(("አልማዝ", "890")) == wrong(("ምግብ ቤት", "1,000")) == "a sum that is not this name's"
+    assert not wrong(("እናትዎ", "500"), told="ለእናቴ 500 ብር") and wrong(("እህትዎ", "500"), told="ለእናቴ 500 ብር")
+    person = look_up(Look("total", who="አበበ"), ROWS, TODAY)
+    assert look_up(Look("total", who="አበበስ"), ROWS, TODAY).main == person.main
+    assert not named.wrong([("አበበ", "3,500")], person.facts, (), "", "አበበ")
+
+
+def test_a_reply_with_a_wrong_name_is_never_shown():
+    c = chat("look", "what: balance", "ትልቁ ወጪ ለጥሩ 1,000 ብር ነው።", "names: ጥሩ = 1,000")
+    reply = c("ብሬ ቀንሷል፣ ለምን?")
+    assert "ጥሩ" not in reply.text and "22,662.75" in reply.text and reply.transactions

@@ -18,7 +18,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
-from bank_assistant import balances, flows, planning, replies, scams, spending
+from bank_assistant import balances, flows, named, planning, replies, scams, spending
 from bank_assistant.amharic import fold, heard_dont, hide, mask, tokens
 from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES
 from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
@@ -491,13 +491,16 @@ class Understanding:
         bank = self._base._bank
         return bank.transactions(session.customer_id), next((a.available for a in bank.accounts(session.customer_id) if a.status == "active"), None)
 
-    def _in_words(self, session: Session, asked: str, found: spending.Found, trace: Trace, mood: str) -> str:
+    def _in_words(self, session: Session, asked: str, found: spending.Found, trace: Trace, mood: str, about: str = "") -> str:
         """The facts in the model's words, or as code wrote them if those words do not pass the check."""
         session.figures = True
         with trace.step("explain") as d:
             try:
                 written = self.teller.explain(asked, found.facts, mood)
                 d["found"] = self._figures_wrong(asked, found, written)
+                if not d["found"]:
+                    told = [asked, *(m["content"] for m in session.chat if m["role"] == "user"), *(f"{f.key} {f.value}" for f in session.notes.now.values())]
+                    d["found"] = named.wrong(self.teller.names(written), (*found.facts, *spending.KINDS.values()), found.rows, " ".join(told), about)
             except FAILED:
                 written, d["found"] = "", "failed"
             if d["found"]:
@@ -532,7 +535,7 @@ class Understanding:
             d["result"] = f"{len(found.facts)} facts, {len(found.rows)} rows"
         if found.facts == (spending.NO_LOANS,):
             return self._said(session, before, "look", Reply(ReplyKind.CHAT, spending.NO_LOANS))
-        return self._said(session, before, "look", Reply(ReplyKind.CHAT, self._in_words(session, asked, found, trace, mood), transactions=found.rows,
+        return self._said(session, before, "look", Reply(ReplyKind.CHAT, self._in_words(session, asked, found, trace, mood, said.get("who", "")), transactions=found.rows,
                                                         balances=said["what"] == "balance", options=(replies.RESUME,) if session.task else ()))
 
     def _figures_wrong(self, asked: str, found: spending.Found, reply: str) -> str:

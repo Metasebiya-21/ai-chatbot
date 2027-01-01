@@ -79,6 +79,8 @@ A customer who doubts the balance gets the latest entries and service charges, e
 not explain the difference, the facts say so. A budget for a bonus, a trip or the days until the next salary is planned over
 several messages: the model writes what a message adds, `planning.py` does the sums. Before all this a short call names the
 feeling and the intent (`Teller.feel`), so no rule looks for certain words. A reply keeps only its first question.
+Names are checked like numbers (`named.py`): the model lists who a reply names, and code refuses a name that is in neither the data nor
+the customer's words, or a sum that is not that name's. Then the facts themselves are shown.
 
 ## How a message is handled
 

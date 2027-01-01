@@ -258,6 +258,24 @@ Message: ለሠርግ ልብስ ሁለት ሺህ ብር ያስፈልገኛል፣
 የሠርግ ልብስ = ሁለት ሺህ ብር"""
 
 
+NAMES_GRAMMAR = r'''root ::= "none" | item (" | " item){0,7}
+item ::= [ሀ-ፚ] [^|\n=]{1,30} " = " ("-" | [0-9] [0-9,.]{0,12})'''
+
+NAMES = """Below is an Amharic message from a bank's assistant to a customer. List every person, shop, company or place that it names, one after the other, each with the sum of money that the message gives for it, in digits, or - when it gives none.
+
+Write a name as the message has it, without ለ, ከ, በ or የ in front. A word right behind "to" or "from" in front of a sum, such as the ጫልቱ in "ለጫልቱ 300 ብር", is a name unless it says what the money was for. Not a name: kinds of spending (ምግብ, ታክሲ, ኪራይ, መብራት, የባንክ ክፍያ, ደሞዝ), months, days, the bank, the customer.
+none = it names nobody
+
+Message: ከሰኔ 14 ወዲህ 2,430 ብር ወጥቷል። ትልቁ ወጪ ሰኔ 16 ላይ ለጫልቱ 1,800 ብር ነው።
+ጫልቱ = 1,800
+Message: በዚህ ወር ለምግብ 2,100 ብር አውጥተዋል፣ ከባለፈው ወር በ300 ብር ቀንሷል።
+none
+Message: ለከበደ 500 ብር ልከዋል፣ ከብርቱካን ዳቦ ቤት ደግሞ በ120 ብር ገዝተዋል።
+ከበደ = 500 | ብርቱካን ዳቦ ቤት = 120
+Message: ጎንደር ለመሄድ ጥሩ ጊዜ ነው! ለጉዞው ስንት ይበቃል?
+ጎንደር = -"""
+
+
 ALL = " | kind: all"
 
 
@@ -294,8 +312,13 @@ class Teller:
         reply = self._say(EXPLAIN, f"FEELING: {mood}\nQUESTION: {text}\nFIGURES: {'; '.join(facts)}", 200)
         return one_question(" ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።"))
 
+    def names(self, reply: str) -> list[tuple[str, str]]:
+        """Who and what place a reply names, each with its sum in digits or "". Only a list: code compares it with the data."""
+        line = self._say(NAMES, f"Message: {reply}", 120, grammar=NAMES_GRAMMAR)
+        return [(k.strip(), v.strip().strip("-")) for k, _, v in (p.partition("=") for p in line.split("|")) if v.strip()]
+
     def warm_up(self) -> None:
-        for system in (FEEL, READ, PLAN, EXPLAIN):
+        for system in (FEEL, READ, PLAN, EXPLAIN, NAMES):
             self._say(system, "Message: ሰላም", 1)
 
     def _say(self, system: str, text: str, max_tokens: int, **more) -> str:

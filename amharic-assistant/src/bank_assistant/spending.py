@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
+from bank_assistant import named
 from bank_assistant.amharic import fold
 from bank_assistant.models import Transaction
 
@@ -159,7 +160,7 @@ def _line(t: Transaction) -> str:
 def _named(t: Transaction, who: str) -> bool:
     """Every word of the name as the customer said it, with any one-letter "to" or "from" in front."""
     party = fold(t.party).split()
-    return all(any(w == p or len(w) > 2 and (w[1:] == p or len(p) > 2 and w[:-1] == p[:-1]) for p in party) for w in fold(who).split())
+    return all(any(w == p or len(w) > 2 and (w[1:] == p or len(p) > 2 and w[:-1] == p[:-1]) for p in party) or named.known(w, t.party) for w in fold(who).split())
 
 
 def look_up(look: Look, rows: list[Transaction], today: date, available: Decimal | None = None) -> Found:
