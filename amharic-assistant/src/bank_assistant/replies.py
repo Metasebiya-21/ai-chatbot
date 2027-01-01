@@ -114,6 +114,8 @@ NEW_TRANSFER = "እሺ፣ አዲስ ጥያቄ እንጀምር።"
 CANCELLED = "እሺ፣ ተሰርዟል። ምንም አልተላከም።"
 SAY_YES = "ለማረጋገጥ «አዎ» ይበሉ፣ ለመተው «ተወው» ይበሉ።"
 CONFIRMED = "ይህ ማሳያ ስለሆነ ምንም አልተላከም። በእውነተኛው መተግበሪያ እዚህ ላይ በፒንዎ ያጸድቃሉ።"
+# The customer may harm themselves, or somebody threatens them. No money, no questions, and no phone number until one is confirmed.
+IN_DANGER = "ይህን በመስማቴ በጣም አዝናለሁ፣ ብቻዎን አይደሉም። የገንዘቡ ጉዳይ ይቆይ። እባክዎ አሁኑኑ ለሚያምኑት ሰው ይንገሩ። አደጋ ላይ ከሆኑ በአቅራቢያዎ ወዳለ ሐኪም ቤት ወይም ፖሊስ ጣቢያ ይሂዱ።"
 MAYBE_FRAUD = "ይጠንቀቁ፣ ይህ ማጭበርበር ሊሆን ይችላል። ማንም ቢጠይቅዎት ገንዘብ አይላኩ፣ ፒንዎን ወይም ኮድ አይንገሩ። በመጀመሪያ ባለሙያችንን ያማክሩ።"
 NOTHING_OPEN = "የተጀመረ ጥያቄ የለም። በምን ልርዳዎት?"
 NOTED = "እሺ፣ አስታውሳለሁ። በምን ልርዳዎት?"  # after a message that only told something

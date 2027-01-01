@@ -73,9 +73,9 @@ class Understanding:
             if balances.writes_secret(text):
                 d["found"] = "secret in chat"  # the model never sees it
                 return Reply(ReplyKind.REFUSED, replies.PIN_IN_CHAT)
-            if help_ := self.talker.despair(text):
-                d["found"] = "urgent"
-                return Reply(ReplyKind.HANDOFF, help_)
+            if self.talker.urgent(text):  # the first net, a list of phrases; the model is the second (want "danger")
+                d["found"], session.task = "urgent", None
+                return self._said(session, text, "danger", Reply(ReplyKind.HANDOFF, replies.IN_DANGER))
             if scams.story(text) or self.talker.must_warn(text):
                 d["found"], session.task = "may be a scam", None
                 return self._said(session, text, "talk", Reply(ReplyKind.HANDOFF, replies.MAYBE_FRAUD, options=(replies.SPECIALIST,)))
@@ -225,6 +225,9 @@ class Understanding:
 
     def _act(self, session: Session, text: str, meant: Meant, trace: Trace, was_closed: bool) -> Reply:
         want, task = meant.want, session.task
+        if want == "danger":
+            session.task = None
+            return Reply(ReplyKind.HANDOFF, replies.IN_DANGER)
         if want in KINDS and was_closed and self._agrees(text):  # a bare yes never brings back what was cancelled
             return Reply(ReplyKind.CHAT, replies.NOTHING_OPEN, options=self.start)
         if want in KINDS and task and task.asked == "check" and "wrong" not in meant.details and self._agrees(text):  # yes to the number that was read back; the card comes next

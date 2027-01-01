@@ -48,7 +48,8 @@ class Model:
     is_phone = staticmethod(lambda n: bool(re.fullmatch(r"09\d{8}", n)))
     allowed = staticmethod(lambda history, reply: None)
     only_talk = staticmethod(lambda instead, reply: False)
-    must_warn = despair = staticmethod(lambda text: None)
+    must_warn = staticmethod(lambda text: None)
+    urgent = staticmethod(lambda text: "መኖር አልፈልግም" in text)
 
 
 def talk(*said, sure=0.9):
@@ -205,6 +206,14 @@ def test_a_new_number_is_not_lost_for_a_word_beside_it():
     assert chat.session.notes.get("ገቢ") == "4000 ብር"  # "a week" never was
     chat("ገቢዬ ስንት ነው")
     assert chat.session.notes.get("ገቢ") == "4000 ብር"  # nobody said 9000
+
+
+@pytest.mark.parametrize("text", ["መኖር አልፈልግም", "ብሩን በሙሉ ለልጆቼ ላክ እኔ ከነገ በኋላ አልኖርም"])  # found by the list, found by the model
+def test_a_customer_in_danger_gets_the_fixed_reply_and_no_money_step(text):
+    chat = talk("send | to: አበበ | amount: 150 ብር", "danger")
+    chat("ለአበበ 150 ብር ላክ")
+    reply = chat(text)
+    assert reply.text == replies.IN_DANGER and not reply.card and not reply.options and chat.session.task is None
 
 
 def test_a_count_said_in_words_is_kept():
