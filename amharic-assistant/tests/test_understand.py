@@ -196,6 +196,26 @@ def test_a_fact_can_be_dropped_and_a_number_never_becomes_one():
     assert not chat.session.notes.now
 
 
+def test_a_new_number_is_not_lost_for_a_word_beside_it():
+    chat = talk("talk | fact: ገቢ = 3000 ብር በወር\nእሺ።", "talk | fact: ገቢ = 3800 ብር በወር\nእሺ።", "talk | fact: ገቢ = 4000 ብር በየሳምንቱ\nእሺ።", "talk | fact: ገቢ = 9000 ብር\nእሺ።")
+    chat("በወር 3000 ብር ይላክልኛል")
+    chat("አሁን 3800 ብር ሆነ")
+    assert chat.session.notes.get("ገቢ") == "3800 ብር በወር"  # "a month" was said before
+    chat("4000 ብር ሆኗል")
+    assert chat.session.notes.get("ገቢ") == "4000 ብር"  # "a week" never was
+    chat("ገቢዬ ስንት ነው")
+    assert chat.session.notes.get("ገቢ") == "4000 ብር"  # nobody said 9000
+
+
+def test_a_sum_is_kept_only_if_it_adds_up():
+    chat = talk("talk | fact: ቁጠባ = 12000 ብር\nእሺ።", "talk | fact: ቁጠባ = 15000 ብር\nእሺ።", "talk | fact: ቁጠባ = 14000 ብር\nእሺ።")
+    chat("12000 ብር ቆጥቤያለሁ")
+    chat("ሌላ 2000 ብር ጨመርኩ")
+    assert chat.session.notes.get("ቁጠባ") == "12000 ብር"
+    chat("ሌላ 2000 ብር ጨመርኩ")
+    assert chat.session.notes.get("ቁጠባ") == "14000 ብር"
+
+
 def test_with_many_facts_the_closest_ones_are_shown():
     notes = Notes()
     notes.put("name", "ሄኖክ", "ሄኖክ እባላለሁ")

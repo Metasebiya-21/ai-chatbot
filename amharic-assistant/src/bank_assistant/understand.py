@@ -166,6 +166,20 @@ class Understanding:
             return False
         return bool(numbers) and re.search(r"\d", value) is not None and (not words or self._heard(words, fold(text))) or self._heard(value, fold(text))
 
+    def _kept(self, session: Session, key: str, value: str, text: str) -> str:
+        """What is kept of a fact the model wrote, or nothing. The number must be in this message, or be the saved one plus or
+        minus a number in it. A word around the number that the customer never used is left out, so that a true number is not lost for it."""
+        if self._true(value, text):
+            return value
+        new, said = self.talker.numbers(value), self.talker.numbers(text)
+        if NUMBERED.search(value) or "«" in value or len(new) != 1:
+            return ""
+        old = self.talker.numbers(session.notes.get(key))
+        if not new <= said and not (len(old) == 1 and said and min(new) in {o + d for o in old for n in said for d in (n, -n)}):
+            return ""
+        told = fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))
+        return " ".join(w for w in value.split() if re.search(r"\d", w) or self._heard(w, told))
+
     def _said(self, session: Session, before: str, line: str, reply: Reply) -> Reply:
         """The turn joins the conversation. A balance is remembered as shown, never how much."""
         text = replies.BALANCE_SHOWN if reply.kind is ReplyKind.BALANCE or reply.accounts else reply.text
@@ -194,7 +208,7 @@ class Understanding:
         was_closed, session.closed = session.closed, False
         for key, value in meant.facts:
             said = re.sub(OPEN, "", before)
-            if value == "?" or self._true(value, said):
+            if value == "?" or (value := self._kept(session, key, value, said)):
                 session.notes.put(key, value, said)
         reply = self._act(session, text, meant, trace, was_closed)
         if session.task and meant.want in ("talk", "ask", "again", "balance", "advice", "person", "block"):
