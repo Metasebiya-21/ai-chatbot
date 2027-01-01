@@ -93,6 +93,16 @@ def test_each_store_is_paid_on_its_own():
     assert dict(found.card.rows)["ጠቅላላ"] == "750 ብር" and "ዓባይ ገበያ" in found.say
 
 
+def test_buy_it_means_the_thing_just_talked_about_and_never_adds_to_a_basket():
+    visit = Visit(way="pickup")
+    ask(visit, what="find", item="ስልክ")
+    ask(visit, what="afford", picks=(2,))
+    assert ask(visit, what="buy").card.rows[0][0] == "ሰለሞን A5 ስልክ"
+    ask(visit, what="find", item="ሻርፕ")
+    ask(visit, what="buy")
+    assert [x.product.name for x in visit.basket.values()] == ["ሰለሞን A5 ስልክ"]
+
+
 def test_no_card_without_the_money():
     found = ask(Visit(way="pickup"), available=Decimal(42), what="buy", item="ፓስታ")
     assert found.card is None and "95 ብር" in found.say and "42 ብር" in found.say

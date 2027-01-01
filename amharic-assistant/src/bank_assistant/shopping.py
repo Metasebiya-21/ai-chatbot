@@ -132,7 +132,7 @@ class Shopping:
         if DONE.search(reply):
             return "said that something was bought, paid or cancelled"
         facts = " . ".join(found.facts)
-        if self._talker.numbers(reply) - self._talker.numbers(f"{facts} . {asked}") - {1, 2, 3}:
+        if self._said(reply) - self._said(f"{facts} . {asked}") - {1, 2, 3}:
             return "a number that is not in the facts"
         if set(map(_birr, SUM.findall(reply))) - set(map(_birr, SUM.findall(f"{facts} . {asked}"))) - {Decimal(n) for n in self._talker.amounts_in(asked)}:
             return "a number given as money that is none"

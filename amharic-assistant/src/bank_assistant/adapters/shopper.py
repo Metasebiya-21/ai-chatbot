@@ -28,6 +28,9 @@ feeling: happy | wants: shop
 Before: ጥሩ ምንጣፍ አላችሁ
 Message: ረከስ ያለውስ
 feeling: none | wants: shop
+Open: shop, looking at: ቀይ ምንጣፍ, ሰማያዊ ምንጣፍ
+Message: ሰማያዊውን ብገዛ እስከ ደሞዝ ይበቃኛል
+feeling: none | wants: shop
 Open: shop, looking at: ቀይ ምንጣፍ
 Message: እሱን ብወስድ ምን ይቀረኛል
 feeling: none | wants: shop

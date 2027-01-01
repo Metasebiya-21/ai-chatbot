@@ -96,6 +96,7 @@ class Visit:
     """What this chat knows about the shop."""
     shown: list[Product] = field(default_factory=list)
     basket: dict[str, Line] = field(default_factory=dict)
+    focus: Product | None = None  # the one thing that the last messages were about: "buy it"
     way: str = ""
     asked: str = ""  # the question that the shop asked last
     last: tuple[str, str] | None = None  # the last message about the shop and how it was read
@@ -182,7 +183,9 @@ def chosen(visit: Visit, products: list[Product], look: Look) -> list[Product]:
             score = lambda p: (_score(p, words), _score(p, stems(look.said)))
             return [p for p in found if score(p) == max(map(score, found))]
         return []
-    return list(visit.shown[:1]) if len(visit.shown) == 1 else []
+    if look.what == "buy" and visit.basket:
+        return [x.product for x in visit.basket.values()]
+    return [visit.focus] if visit.focus else list(visit.shown[:1]) if len(visit.shown) == 1 else []
 
 
 def look_up(look: Look, visit: Visit, products: list[Product], orders: list[Order], today: date,
@@ -205,6 +208,8 @@ def look_up(look: Look, visit: Visit, products: list[Product], orders: list[Orde
     if look.what == "find" and not look.picks:
         return _find(look, visit, products)
     wanted = chosen(visit, products, look)
+    if len(wanted) == 1:
+        visit.focus = wanted[0]
     if look.what == "compare":
         wanted = wanted if len(wanted) > 1 else visit.shown
         return _compare(wanted[:SHOWN]) if len(wanted) > 1 else _find(look, visit, products)
@@ -246,11 +251,11 @@ def _find(look: Look, visit: Visit, products: list[Product]) -> Found:
         visit.shown = less
         return Found((f"በሱቁ ያሉት ዓይነቶች፦ {'፣ '.join(KINDS.values())}", "አሁን ዋጋቸው የቀነሰ፦", *map(product_line, less)), tuple(less))
     here, missing = search(products, look)
-    visit.shown = here[:SHOWN] or visit.shown
+    visit.shown, visit.focus = here[:SHOWN] or visit.shown, None
     if not here:
         return Found((*(missing.split("; ") if missing else ["የሚስማማ ዕቃ አልተገኘም"]), f"በሱቁ ያሉት ዓይነቶች፦ {'፣ '.join(KINDS.values())}"))
     more = [f"ሌሎች {len(here) - SHOWN} ዕቃዎችም አሉ"] if len(here) > SHOWN else []
-    most = [f"የደንበኛው ገደብ፦ {birr(look.most)}"] if look.most is not None and not missing else []
+    most = [f"እስከ {birr(look.most)} ያሉት፦"] if look.most is not None and not missing else []
     return Found((*([missing] if missing else []), *most, *map(product_line, here[:SHOWN]), *more), tuple(here[:SHOWN]))
 
 
