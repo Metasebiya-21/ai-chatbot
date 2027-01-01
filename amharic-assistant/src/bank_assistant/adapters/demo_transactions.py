@@ -4,6 +4,7 @@ They tell a story that can be checked: for Selam, cafes rise and taxis fall, and
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -32,16 +33,18 @@ EVERY_MONTH = {
         (16, "out", "shopping", "የልብስ ሱቅ", 1850, 0, 900, 0, 2400),
         (17, "out", "cafe", "ምግብ ቤት", 1120, 380, 0, 300, 250),
         (18, "out", "cash", "ኤቲኤም", 1000, 1500, 1000, 1000, 1500),
+        (18, "out", "fees", "የኤቲኤም ክፍያ", 10, 10, 10, 10, 10),
         (19, "out", "people", "አልማዝ", 1000, 1000, 1000, 1000, 1000),
+        (19, "out", "fees", "የማስተላለፊያ ክፍያ", 12, 12, 12, 12, 12),
         (21, "out", "utilities", "ውሃ", 180, 165, 170, 160, 150),
         (22, "out", "food", "የሰፈር ሱቅ", 890, 1210, 1100, 950, 980),
         (26, "out", "transport", "ታክሲ", 400, 610, 580, 640, 500),
         (28, "out", "shopping", "የቤት ዕቃ", 600, 1300, 0, 750, 0),
         (30, "out", "fees", "የባንክ ክፍያ", 15, 15, 15, 15, 15)],
     "dawit": [
-        (1, "in", "salary", "ደሞዝ", 9200, 9200, 9200, 9200, 9200),
+        (1, "in", "salary", "ደሞዝ", 9200, 9200, 7000, 6400, 6500),
         (2, "out", "rent", "የቤት ኪራይ", 4000, 4000, 3500, 3500, 3500),
-        (5, "out", "food", "ገበያ", 2600, 2100, 2000, 1900, 1950),
+        (5, "out", "food", "ገበያ", 2600, 2600, 2000, 1900, 1950),
         (9, "out", "people", "ብርቱካን", 1800, 500, 500, 0, 0),
         (12, "out", "transport", "አውቶቡስ", 620, 600, 580, 590, 600),
         (15, "out", "phone", "የስልክ ካርድ", 450, 200, 200, 150, 200),
@@ -56,7 +59,8 @@ EVERY_MONTH = {
 }
 
 
-def made_up(customer_id: str, today: date) -> list[Transaction]:
+def made_up(customer_id: str, today: date, available: Decimal = Decimal(0)) -> list[Transaction]:
+    """Oldest first, all in the customer's first account, whose balance today is the end of the story."""
     rows = []
     for day, side, kind, party, *amounts in EVERY_MONTH.get(customer_id, ()):
         for back, amount in enumerate(amounts):
@@ -64,4 +68,14 @@ def made_up(customer_id: str, today: date) -> list[Transaction]:
             at = min(first + timedelta(day - 1), last)
             if amount and at <= today:
                 rows.append(Transaction(at, side, Decimal(amount), kind, party))
-    return rows
+    rows.sort(key=lambda t: t.day)
+    done = []
+    for t in reversed(rows):
+        done.append(replace(t, balance=available))
+        available += t.amount if t.side == "out" else -t.amount
+        if available < 0:  # early in a month the salary is more than what is left: some of it then went to another own account
+            moved = (-available // 100 + 1) * 100
+            last = done.pop()
+            done += [Transaction(t.day, "out", moved, OWN, "ወደ ሌላ ሂሳቤ", last.balance), replace(last, balance=last.balance + moved)]
+            available += moved
+    return done[::-1]

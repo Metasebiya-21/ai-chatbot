@@ -84,6 +84,7 @@ class Transaction:
     amount: Decimal
     kind: str  # a key of spending.KINDS, or spending.OWN. The bank's system has to give it
     party: str  # the person, shop or service at the other end. Never an account number
+    balance: Decimal | None = None  # what was in the account right after it, as the bank recorded it
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,7 @@ class Reply:
     options: tuple[Option, ...] = ()
     card: Card | None = None
     transactions: tuple[Transaction, ...] = ()
+    balances: bool = False  # show what was left after each transaction
     trace: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -146,6 +148,7 @@ class Session:
     notes: Notes = field(default_factory=Notes)  # what the customer told about themselves
     numbers: list[str] = field(default_factory=list)  # the last account and phone numbers given in this chat
     looked: tuple[str, str] | None = None  # the last question about transactions, and how it was read
+    plan: Any = None  # the budget that is being planned (planning.Plan)
     figures: bool = False  # the customer's own transactions are in this chat, so no reply of it may be cached for others
     explaining: bool = False  # the last reply explained the knowledge base, so a short message goes on with it
     misses: int = 0  # requests in a row that were not understood or not answered

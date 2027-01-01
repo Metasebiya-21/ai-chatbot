@@ -176,7 +176,7 @@ function draw(r) {
     const list = el('dl', 'card rows');
     for (const t of r.transactions) {
       const row = el('div'), who = el('dt', '', t.party); who.append(el('small', '', t.day));
-      row.append(who, el('dd', t.side, (t.side === 'in' ? '+' : '−') + t.amount)); list.append(row);
+      row.append(who, el('dd', t.side, (t.side === 'in' ? '+' : '−') + t.amount)); if (t.balance) row.lastChild.append(el('small', '', `ቀሪ ${t.balance}`)); list.append(row);
     }
     box.append(list);
   }

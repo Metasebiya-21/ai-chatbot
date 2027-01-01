@@ -5,16 +5,17 @@ from decimal import Decimal
 
 import pytest
 
-from bank_assistant import replies, spending
+from bank_assistant import planning, replies, spending
 from bank_assistant.adapters.demo_bank import DemoBank
 from bank_assistant.adapters.demo_transactions import made_up
+from bank_assistant.adapters.mind import one_question
 from bank_assistant.models import Transaction
 from bank_assistant.spending import Look, ethiopian, gregorian, look_up, month_of, spans
 from bank_assistant.wire import to_json
 from test_understand import talk
 
 TODAY = date(2027, 1, 1)  # 23 Tahsas 2019
-ROWS = made_up("selam", TODAY)
+ROWS = made_up("selam", TODAY, Decimal("18450.75"))
 
 
 def facts(**look):
@@ -42,7 +43,7 @@ def test_an_unfinished_month_is_compared_with_the_same_days():
 
 def test_money_in_and_out():
     said = facts(what="total")
-    assert "23,879 ብር" in said[0] and "27,500 ብር" in said[1] and "3,621 ብር" in said[2]  # the 1,000 to the own account is in neither
+    assert "23,901 ብር" in said[0] and "27,500 ብር" in said[1] and "3,599 ብር" in said[2]  # the 1,000 to the own account is in neither
 
 
 def test_one_kind_with_the_month_before():
@@ -52,7 +53,7 @@ def test_one_kind_with_the_month_before():
 
 def test_compare_names_what_rose_and_fell():
     said = " ".join(facts(what="compare"))
-    assert "23,879 ብር" in said and "21,134 ብር" in said and "በ2,745 ብር ጨምሯል" in said
+    assert "23,901 ብር" in said and "21,156 ብር" in said and "በ2,745 ብር ጨምሯል" in said
     assert "ልብስና ዕቃ፣ ከ0 ብር ወደ 1,850 ብር" in said and "ትራንስፖርት፣ ከ1,650 ብር ወደ 630 ብር" in said
 
 
@@ -102,7 +103,7 @@ def test_the_model_explains_and_a_wrong_number_never_shows():
 def test_the_list_is_on_the_screen():
     c = chat("look", "what: list | period: 3 months", "ዝርዝሩ ከታች ነው።")
     rows = to_json(c("የሦስት ወር ግብይቶቼን አሳየኝ"))["transactions"]
-    assert len(rows) > 50 and rows[0] == {"day": "ታኅሣሥ 22", "party": "የሰፈር ሱቅ", "side": "out", "amount": "890 ብር"}
+    assert len(rows) > 50 and rows[0] == {"day": "ታኅሣሥ 22", "party": "የሰፈር ሱቅ", "side": "out", "amount": "890 ብር", "balance": ""}
 
 
 def test_the_bank_does_not_answer():
@@ -119,3 +120,56 @@ def test_more_never_becomes_less():
     c.model.said[:0] = ["look", "what: review", "ለካፌ የሚያወጡትን በ1,000 ብር መቀነስ ይችላሉ።"]  # 1,000 is what it was, not what could be saved
     assert "በ1,000 ብር" not in c("ምን ልቀንስ?").text
     assert c("እዳ አለብኝ?").text == spending.NO_LOANS  # the model is not asked
+
+
+def test_the_balance_is_explained_entry_by_entry():
+    found = look_up(Look("balance"), ROWS, TODAY, Decimal("18450.75"))
+    said = " ".join(found.facts)
+    assert "22,662.75" in said and "4,212 ብር" in said and "22 ብር (የኤቲኤም ክፍያ 10 ብር፣ የማስተላለፊያ ክፍያ 12 ብር)" in said and "ያልተብራራ" not in said
+    assert found.rows[0].balance == Decimal("18450.75")
+    for newer, older in zip(found.rows, found.rows[1:]):
+        assert older.balance + (newer.amount if newer.side == "in" else -newer.amount) == newer.balance
+
+
+def test_a_difference_that_the_entries_do_not_explain_is_said():
+    assert "ያልተብራራ ልዩነት፦ 300 ብር" in look_up(Look("balance"), ROWS, TODAY, Decimal("18150.75")).facts[-1]
+
+
+def test_a_missing_sum_is_found_alone_or_with_its_charge_or_not_at_all():
+    first = lambda amount: look_up(Look("balance", amount=amount), ROWS, TODAY, Decimal("18450.75")).facts[0]
+    assert "የሰፈር ሱቅ" in first("890") and "የማስተላለፊያ ክፍያ 12 ብር" in first("1012") and "አልተገኘም" in first("555")
+
+
+def test_no_made_up_account_ever_goes_below_zero():
+    bank = DemoBank(__import__("pathlib").Path(__file__).parents[1] / "data" / "demo_bank.json")
+    for n in range(0, 400, 7):
+        bank.today = TODAY + timedelta(n)
+        assert all(t.balance >= 0 for c in ("selam", "dawit", "hana") for t in bank.transactions(c)), bank.today
+
+
+def test_one_question_in_a_reply():
+    assert one_question("ይቅርታ። ስንት ነው? መቼ ነው? ዝርዝሩ ከታች ነው።") == "ይቅርታ። ስንት ነው? ዝርዝሩ ከታች ነው።"
+
+
+def test_a_bonus_is_planned_step_by_step():
+    c = chat("feeling: happy | wants: plan", "money = 10,000 ብር", "እንኳን ደስ አለዎት! ለምን ይፈልጉታል?",
+             "feeling: happy | wants: plan", "ጉዞ = 4,000 ብር | ቁጠባ = ግማሽ", "ያልተመደበው 1,000 ብር ነው።",
+             "feeling: happy | wants: plan", "ስጦታ = ?", "ለስጦታው 700 ብር ይበቃል።")
+    c("10,000 ብር ቦነስ አገኘሁ!")
+    assert c("ለጉዞ 4,000 ብር፣ ግማሹን ደግሞ ልቆጥብ").text == "ያልተመደበው 1,000 ብር ነው።"
+    assert "700" not in c("ስጦታም ልገዛ ነው").text  # a price that nobody said
+    assert c.session.plan.goals == {"ጉዞ": 4000, "ቁጠባ": 5000, "ስጦታ": None}
+
+
+def test_until_the_next_salary():
+    rows, now = made_up("dawit", TODAY, Decimal("1042")), Decimal("1042")
+    assert planning.next_salary(rows, TODAY) == date(2027, 1, 9)  # 1 Tir, 8 days
+    said = " ".join(planning.facts(planning.Plan(), rows, TODAY, now))
+    assert "8 ቀን ቀርቷል" in said and "በቀን ማውጣት የሚቻለው፦ 130 ብር" in said
+    assert "የሚጎድለው፦ 458 ብር" in " ".join(planning.facts(planning.Plan(goals={"ስጦታ": Decimal(1500)}), rows, TODAY, now))
+
+
+def test_rent_that_is_still_due_is_kept_aside():
+    early = date(2026, 12, 10)  # 1 Tahsas: rent comes on the 2nd
+    rows = made_up("selam", early, Decimal("9000"))
+    assert ("የቤት ኪራይ", Decimal(7500)) in planning.still_due(rows, early, planning.next_salary(rows, early))

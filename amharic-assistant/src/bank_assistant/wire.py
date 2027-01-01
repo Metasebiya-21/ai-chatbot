@@ -18,7 +18,7 @@ def to_json(reply: Reply) -> dict[str, Any]:
         "source": reply.source and {"title": reply.source.title, "version": reply.source.version},
         "options": [{"label": o.label, "say": o.say} for o in reply.options],
         **({"card": {"service": reply.card.service, "rows": [list(r) for r in reply.card.rows]}} if reply.card else {}),
-        **({"transactions": [{"day": said_day(t.day), "party": t.party, "side": t.side, "amount": birr(t.amount)} for t in reply.transactions]}
+        **({"transactions": [{"day": said_day(t.day), "party": t.party, "side": t.side, "amount": birr(t.amount), "balance": birr(t.balance) if t.balance is not None and reply.balances else ""} for t in reply.transactions]}
            if reply.transactions else {}),
         "trace": reply.trace,
     }

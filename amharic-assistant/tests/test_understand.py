@@ -7,7 +7,7 @@ import pytest
 
 from bank_assistant import flows, replies
 from bank_assistant.adapters.mind import GRAMMAR, Mind, shorten
-from bank_assistant.adapters.teller import GRAMMAR as LINE
+from bank_assistant.adapters.teller import FEEL_GRAMMAR, GRAMMAR as LINE, PLAN_GRAMMAR
 from bank_assistant.amharic import spells_number
 from bank_assistant.models import Document, ReplyKind
 from bank_assistant.notes import SHOWN, Notes
@@ -27,7 +27,9 @@ class Model:
         self.said, self.asked = list(said), []
 
     def complete(self, messages, max_tokens, scale, slot=0, grammar=None, lora=None):
-        assert grammar in (GRAMMAR, LINE, None)
+        assert grammar in (GRAMMAR, LINE, FEEL_GRAMMAR, PLAN_GRAMMAR, None)
+        if grammar == FEEL_GRAMMAR and not str(self.said[0]).startswith("feeling:"):
+            return "feeling: none | wants: unclear"
         self.asked.append(messages)
         return self.said.pop(0)
 

@@ -26,7 +26,7 @@ OWN = "own"  # between the customer's own accounts
 FREE = ("cafe", "shopping", "transport", "phone", "food")  # where most people can choose to spend less; rent, school and health are not
 MONTHS = ("መስከረም", "ጥቅምት", "ኅዳር", "ታኅሣሥ", "ጥር", "የካቲት", "መጋቢት", "ሚያዝያ", "ግንቦት", "ሰኔ", "ሐምሌ", "ነሐሴ", "ጳጉሜን")
 PERIODS = ("today", "yesterday", "this week", "last week", "this month", "last month", "3 months")
-WHATS = ("list", "total", "groups", "compare", "review", "loans")
+WHATS = ("list", "total", "groups", "compare", "review", "loans", "balance")
 FIRST = date(2023, 9, 12).toordinal() - 1  # 1 Meskerem 2016, the first year of a round of four
 NO_LOANS = "ስለ ብድር ወይም ዕዳ መረጃ እዚህ አይታየኝም።"
 MOST = 200  # rows on the screen
@@ -40,6 +40,7 @@ class Look:
     side: str = ""
     kind: str = ""
     who: str = ""
+    amount: str = ""  # digits: the sum that is missing, as the customer says
     sort: str = ""
 
 
@@ -161,9 +162,12 @@ def _named(t: Transaction, who: str) -> bool:
     return all(any(w == p or len(w) > 2 and (w[1:] == p or len(p) > 2 and w[:-1] == p[:-1]) for p in party) for w in fold(who).split())
 
 
-def look_up(look: Look, rows: list[Transaction], today: date) -> Found:
+def look_up(look: Look, rows: list[Transaction], today: date, available: Decimal | None = None) -> Found:
+    """rows: oldest first. available: what the account holds now."""
     if look.what == "loans":
         return Found((NO_LOANS,))
+    if look.what == "balance":
+        return _balance(look, rows, today, available)
     if look.who and not look.period and not look.month:
         look = replace(look, period="3 months")  # "how much have I sent her so far": one month would hide the rest
     span, before = spans(look, today)
@@ -248,6 +252,48 @@ def _compare(real: list[Transaction], span: Span, before: Span | None, side: str
         for up, title in ((True, "በብዛት የጨመረው"), (False, "በብዛት የቀነሰው")):
             facts += [f"{title}፦ {KINDS[k]}፣ ከ{birr(b.get(k, Decimal(0)))} ወደ {birr(a.get(k, Decimal(0)))}" for d, k in [x for x in moved if (x[0] > 0) == up and x[0]][:2]]
     return Found(tuple(facts), main=_amounts([_sum(now), abs(_sum(now) - _sum(then))]))
+
+
+def _balance(look: Look, rows: list[Transaction], today: date, available: Decimal | None) -> Found:
+    """How the balance came about, entry by entry. If the bank's own figures do not add up, that is said and never argued away."""
+    if not rows:
+        return Found(("በሂሳቡ ላይ ምንም ግብይት አልተገኘም",))
+    since = spans(look, today)[0].first if look.period or look.month else today - timedelta(6)
+    shown = [t for t in rows if t.day >= since]
+    shown = shown if len(shown) >= 3 else rows[-5:]
+    now = available if available is not None else shown[-1].balance
+    facts, money = [], Decimal(0)
+    if look.amount:
+        facts.append(_claimed(Decimal(look.amount), rows, month_of(today, 2)[0]))
+    came, went = [t for t in shown if t.side == "in"], [t for t in shown if t.side == "out"]
+    if now is not None and shown[0].balance is not None:
+        first = shown[0]
+        start = first.balance + (first.amount if first.side == "out" else -first.amount)
+        facts.append(f"ከ{said_day(first.day)} በፊት የነበረው ቀሪ፦ {birr(start)}")
+        money = now - (start + _sum(came) - _sum(went))
+    facts.append(f"ከዚያ ወዲህ የገባ፦ {birr(_sum(came))}፣ የወጣ፦ {birr(_sum(went))}")
+    if fees := [t for t in went if t.kind == "fees"]:
+        facts.append(f"ከወጣው ውስጥ የባንክ ክፍያ፦ {birr(_sum(fees))} ({'፣ '.join(f'{t.party} {birr(t.amount)}' for t in fees[-4:])})")
+    if now is not None:
+        facts.append(f"አሁን ያለው ቀሪ፦ {birr(now)}")
+    if len(shown) <= 4:
+        facts.append("ግብይቶች፦ " + " / ".join(_line(t) + (f"፣ ቀሪ {birr(t.balance)}" if t.balance is not None else "") for t in shown))
+    elif went:
+        facts.append("ትልልቆቹ ወጪዎች፦ " + " / ".join(_line(t) for t in sorted(went, key=lambda t: -t.amount)[:2]))
+    facts.append(f"ያልተብራራ ልዩነት፦ {birr(abs(money))}፣ በባንኩ ሠራተኛ መጣራት አለበት" if money else "ዝርዝሩ ከነቀሪው ከመልሱ በታች ለደንበኛው ይታያል")
+    return Found(tuple(facts), tuple(reversed(shown[-MOST:])), (birr(abs(money)).removesuffix(" ብር"),) if money else ())
+
+
+def _claimed(amount: Decimal, rows: list[Transaction], since: date) -> str:
+    """The latest entry of this amount, alone or together with a bank charge of the same day."""
+    out = [t for t in rows if t.side == "out" and t.day >= since]
+    for t in reversed(out):
+        if t.amount == amount:
+            return f"{birr(amount)} የሚገጥመው፦ {_line(t)}"
+        for fee in out:
+            if t.kind != "fees" == fee.kind and fee.day == t.day and t.amount + fee.amount == amount:
+                return f"{birr(amount)} የሚገጥመው፦ {_line(t)} እና {fee.party} {birr(fee.amount)}"
+    return f"{birr(amount)} የሚገጥም ግብይት አልተገኘም፣ በባንኩ ሠራተኛ መጣራት አለበት"
 
 
 def _review(real: list[Transaction], today: date) -> Found:

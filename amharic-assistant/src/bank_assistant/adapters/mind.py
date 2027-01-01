@@ -110,10 +110,18 @@ class Mind(Oracle):
         numbers = [int(n) for n in re.findall(r"\d+", details.pop("pages", ""))] if want == "ask" else []
         pages = tuple(self._pages[n - 1] for n in dict.fromkeys(numbers) if 0 < n <= len(self._pages))
         reply = " ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።")
+        reply = one_question(reply)
         return Meant(want if want in WANTS else "again", details, reply, pages, facts, line)
 
     def _say(self, messages: list[dict[str, str]], max_tokens: int = 240) -> str:
         return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR, lora=self._lora)
+
+
+def one_question(reply: str) -> str:
+    """A second question in one reply is left out (Metasebiya: several questions make an angry customer more furious)."""
+    parts = re.findall(r"[^።!?？]+[።!?？]*", reply)
+    asks = [i for i, p in enumerate(parts) if re.search(r"[?？]", p)]
+    return "".join(p for i, p in enumerate(parts) if i not in asks[1:]).strip() if len(asks) > 1 else reply
 
 
 def shorten(chat: list[dict[str, str]]) -> None:

@@ -16,8 +16,9 @@ import re
 import time
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 
-from bank_assistant import balances, flows, replies, scams, spending
+from bank_assistant import balances, flows, planning, replies, scams, spending
 from bank_assistant.amharic import fold, heard_dont, hide, mask, tokens
 from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES
 from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
@@ -48,6 +49,7 @@ class Understanding:
         for the parts that stay as they were: the bank, the names, the lost card and the advice."""
         self.mind, self.talker, self._base = mind, talker, base
         self.teller = teller or Teller(talker)
+        self.feels = True  # off: the big call alone decides, to compare the two
         self.start, self.who, self.expert, self.grader = base.start, base.who, None, base.grader
 
     def prepare(self, session: Session) -> None:
@@ -178,6 +180,21 @@ class Understanding:
 
     def _understood(self, session: Session, text: str, trace: Trace) -> Reply:
         before = self._before(session, text)
+        mood = "none"
+        if self.feels and not session.task:
+            # First how they feel and what they want, in a short call of its own: behind all the pages the model hears neither well.
+            last = [m["content"] for m in session.chat[-2:]] or ["", ""]
+            asked = next(iter(re.findall(r"[^።!?\n]+[?？]", last[1])[-1:]), "").strip()
+            with trace.step("feel") as d:
+                try:
+                    mood, aim = self.teller.feel(before, last[0], asked)
+                except FAILED:
+                    aim = ""
+                d["feeling"], d["wants"] = mood, aim
+            if aim == "past money":
+                return self._look(session, text, before, trace, mood)
+            if aim == "plan":
+                return self._plan(session, text, before, asked, trace, mood)
         with trace.step("understand") as d:
             try:
                 meant = self.mind.understand(session.chat, session.notes.shown(text) + before)
@@ -195,7 +212,7 @@ class Understanding:
                     pass
                 d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
         if meant.want == "look":
-            return self._look(session, text, before, trace)
+            return self._look(session, text, before, trace, mood)
         was_closed, session.closed = session.closed, False
         for key, value in meant.facts:
             said = re.sub(OPEN, "", before)
@@ -438,7 +455,57 @@ class Understanding:
 
     # ---------- transactions and spending: code looks up and adds, the model explains ----------
 
-    def _look(self, session: Session, text: str, before: str, trace: Trace) -> Reply:
+    def _plan(self, session: Session, text: str, before: str, asked: str, trace: Trace, mood: str) -> Reply:
+        plan = session.plan or planning.Plan()
+        with trace.step("read plan") as d:
+            try:
+                added = self.teller.plan(before, plan.shown(), asked)
+            except FAILED:
+                added = []
+            for name, words in added:
+                amounts = self.talker.amounts_in(words) & self.talker.amounts_in(before)
+                amount = Decimal(amounts.pop()) if len(amounts) == 1 else None
+                if name == "days":
+                    plan.days = int(words) if int(words) in self.talker.numbers(before) else plan.days
+                elif name == "money":
+                    plan.sum = amount or plan.sum
+                else:
+                    name = next((k for k in plan.goals if _one_letter(k.removeprefix("የ"), name.removeprefix("የ"))), name.removeprefix("የ"))
+                    plan.goals[name] = amount or planning.share(words, plan, name) or plan.goals.get(name)
+            d["found"] = f"{len(plan.goals)} goals"
+        session.plan = plan
+        with trace.step("bank: transactions") as d:
+            try:
+                rows, available = self._rows(session)
+            except BankUnavailable:
+                d["result"] = "unavailable"
+                return self._said(session, before, "talk", Reply(ReplyKind.UNAVAILABLE, replies.NO_ACCOUNT_DATA))
+            facts = planning.facts(plan, rows, self._today(), available)
+            d["result"] = f"{len(facts)} facts"
+        return self._said(session, before, "talk", Reply(ReplyKind.CHAT, self._in_words(session, before, spending.Found(facts), trace, mood)))
+
+    def _today(self) -> date:
+        return getattr(self._base._bank, "today", None) or date.today()
+
+    def _rows(self, session: Session):
+        bank = self._base._bank
+        return bank.transactions(session.customer_id), next((a.available for a in bank.accounts(session.customer_id) if a.status == "active"), None)
+
+    def _in_words(self, session: Session, asked: str, found: spending.Found, trace: Trace, mood: str) -> str:
+        """The facts in the model's words, or as code wrote them if those words do not pass the check."""
+        session.figures = True
+        with trace.step("explain") as d:
+            try:
+                written = self.teller.explain(asked, found.facts, mood)
+                d["found"] = self._figures_wrong(asked, found, written)
+            except FAILED:
+                written, d["found"] = "", "failed"
+            if d["found"]:
+                d["refused"] = mask(written)
+                return re.sub(r" \([^)]*\)", "", "። ".join(found.facts[:5]) + "።")
+        return written
+
+    def _look(self, session: Session, text: str, before: str, trace: Trace, mood: str) -> Reply:
         asked = re.sub(OPEN, "", before)
         with trace.step("read") as d:
             try:
@@ -449,30 +516,24 @@ class Understanding:
             said = details(line)
             if "who" in said and not self._heard(said["who"], fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))):
                 del said["who"]  # a name that nobody said
-            d["look"] = " ".join(v for k, v in said.items() if k != "who")
+            amounts = self.talker.amounts_in(f"{said.get('amount', '')} ብር") & self.talker.amounts_in(f"{asked} ብር")
+            said.pop("amount", None)
+            if len(amounts) == 1:
+                said["amount"] = str(amounts.pop())
+            d["look"] = " ".join(v for k, v in said.items() if k not in ("who", "amount"))
         session.looked = (asked, line)
         with trace.step("bank: transactions") as d:
             try:
-                today = getattr(self._base._bank, "today", None) or date.today()
-                found = spending.look_up(spending.Look(**said), self._base._bank.transactions(session.customer_id), today)
+                rows, available = self._rows(session)
+                found = spending.look_up(spending.Look(**said), rows, self._today(), available)
             except BankUnavailable:
                 d["result"] = "unavailable"
                 return self._said(session, before, "look", Reply(ReplyKind.UNAVAILABLE, replies.NO_ACCOUNT_DATA))
             d["result"] = f"{len(found.facts)} facts, {len(found.rows)} rows"
-        session.figures = True
-        plain = re.sub(r" \([^)]*\)", "", "። ".join(found.facts[:5]) + "።")  # the facts as code wrote them, without the dates
         if found.facts == (spending.NO_LOANS,):
             return self._said(session, before, "look", Reply(ReplyKind.CHAT, spending.NO_LOANS))
-        with trace.step("explain") as d:
-            try:
-                written = self.teller.explain(asked, found.facts)
-                d["found"] = self._figures_wrong(asked, found, written)
-            except FAILED:
-                written, d["found"] = "", "failed"
-            if d["found"]:
-                d["refused"] = mask(written)
-        return self._said(session, before, "look", Reply(ReplyKind.CHAT, plain if d["found"] else written, transactions=found.rows,
-                                                        options=(replies.RESUME,) if session.task else ()))
+        return self._said(session, before, "look", Reply(ReplyKind.CHAT, self._in_words(session, asked, found, trace, mood), transactions=found.rows,
+                                                        balances=said["what"] == "balance", options=(replies.RESUME,) if session.task else ()))
 
     def _figures_wrong(self, asked: str, found: spending.Found, reply: str) -> str:
         """Why these words may not be shown, or "". Every number must be in the facts or the question, and more must not become less."""

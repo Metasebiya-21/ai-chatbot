@@ -75,6 +75,11 @@ sum that is not in the facts are not shown. Months are Ethiopian, and a month th
 of the month before. The transactions are made up (`adapters/demo_transactions.py`). A real bank has to give each one a kind
 (food, transport, rent). The Amharic has not been checked by a native speaker.
 
+A customer who doubts the balance gets the latest entries and service charges, each with the balance after it. If the entries do
+not explain the difference, the facts say so. A budget for a bonus, a trip or the days until the next salary is planned over
+several messages: the model writes what a message adds, `planning.py` does the sums. Before all this a short call names the
+feeling and the intent (`Teller.feel`), so no rule looks for certain words. A reply keeps only its first question.
+
 ## How a message is handled
 
 ```

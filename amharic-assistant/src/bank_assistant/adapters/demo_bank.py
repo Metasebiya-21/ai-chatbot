@@ -31,4 +31,5 @@ class DemoBank:
     def transactions(self, customer_id: str) -> list[Transaction]:
         if self._customers[customer_id].get("system_down"):
             raise BankUnavailable("demo: the bank's system is switched off for this customer")
-        return made_up(customer_id, self.today or date.today())
+        main = next((a.available for a in self.accounts(customer_id) if a.status == "active"), Decimal(0))
+        return made_up(customer_id, self.today or date.today(), main)
