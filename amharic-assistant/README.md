@@ -114,7 +114,7 @@ On only with `ASSISTANT_UNDERSTAND=on` and `ASSISTANT_GUARDRAILS` set to the ban
   the login token.
 - **Amharic review.** The sentences, documents and test questions were machine-written and need a native speaker.
 - **Real documents and a real balance API.** Thresholds must be set again on the real documents.
-- **The log.** It holds no words, names or sums. `ASSISTANT_AUDIT_WORDS=on` adds the masked words, in which names stay readable: only for tests.
+- **The log.** It holds no words, names or sums. `ASSISTANT_AUDIT_WORDS=on` adds the masked words, in which names stay readable: only for tests. Lines are deleted after 30 days, and after 7 if they hold words. Only the account that runs the server can read the file.
 - **Sessions** live in one server's memory.
 - **More doubled consonants**: the list covers what the demo says, not yet every word in the documents.
 
