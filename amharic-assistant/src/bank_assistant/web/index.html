@@ -349,6 +349,7 @@ function modelVoice() {  // records here, transcribes with the model on the serv
 // ---------- start ----------
 try {
   const info = await engine.open();
+  if (info.title) { document.title = info.title; document.querySelector('h1').textContent = info.title; document.querySelector('h1 + p').textContent = 'Prototype. Every product, price and order is made up.'; }
   for (const c of info.customers) { const o = el('option', '', `${c.name} · ${c.about}`); o.value = c.id; $('customer').append(o); }
   $('customer').disabled = false;
   if (info.own_documents) { starters = info.start; showTry([['Try', info.start]]); }

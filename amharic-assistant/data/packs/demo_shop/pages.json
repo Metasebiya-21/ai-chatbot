@@ -1,0 +1,54 @@
+{
+ "note": "Made-up rules of a made-up shop. Amharic written by Claude, not checked by a native speaker.",
+ "documents": [
+  {
+   "id": "delivery",
+   "title": "ዕቃ ማድረስ",
+   "text": "ዕቃው በመረጡት አድራሻ ይደርሳል። ማድረሻው እንደ ሱቁ ከ120 እስከ 200 ብር ነው፣ ከአንድ እስከ ሁለት ቀን ይፈጃል።",
+   "version": "1",
+   "access": "public"
+  },
+  {
+   "id": "pickup",
+   "title": "ራስዎ መውሰድ",
+   "text": "ዕቃውን ከሱቁ መውሰጃ ቦታ ራስዎ ከወሰዱ የማድረሻ ክፍያ የለም። ሲሄዱ የትዕዛዝ ቁጥርዎን ይዘው ይሂዱ።",
+   "version": "1",
+   "access": "public"
+  },
+  {
+   "id": "paying",
+   "title": "ክፍያ",
+   "text": "በሞባይል ገንዘብ፣ በባንክ ካርድ ወይም ዕቃው ሲደርስ በጥሬ ገንዘብ መክፈል ይቻላል። ዕቃው ሲደርስ መክፈል የሚቻለው እስከ 5,000 ብር ላለው ትዕዛዝ ብቻ ነው።",
+   "version": "1",
+   "access": "public"
+  },
+  {
+   "id": "returns",
+   "title": "ዕቃ መመለስ",
+   "text": "ያልተጠቀሙበትን ዕቃ ከደረሰዎት ቀን ጀምሮ በ7 ቀን ውስጥ መመለስ ይችላሉ። ደረሰኙን ይዘው ወደ ሱቁ መውሰጃ ቦታ ይሂዱ። የምግብና የውበት ዕቃዎች አይመለሱም።",
+   "version": "1",
+   "access": "public"
+  },
+  {
+   "id": "refund",
+   "title": "ገንዘብ መመለስ",
+   "text": "የመለሱት ዕቃ ከተረጋገጠ በኋላ ገንዘብዎ በ5 የሥራ ቀናት ውስጥ በከፈሉበት መንገድ ይመለሳል።",
+   "version": "1",
+   "access": "public"
+  },
+  {
+   "id": "warranty",
+   "title": "ዋስትና",
+   "text": "ስልኮችና ኤሌክትሮኒክስ የ6 ወር ዋስትና አላቸው። ዋስትናው በመውደቅ ወይም በውኃ የተበላሸን አይሸፍንም።",
+   "version": "1",
+   "access": "public"
+  },
+  {
+   "id": "hours",
+   "title": "የሥራ ሰዓት",
+   "text": "የመውሰጃ ቦታዎች ከሰኞ እስከ ቅዳሜ ከጠዋቱ 2 ሰዓት እስከ ምሽቱ 1 ሰዓት ክፍት ናቸው። እሑድ ዝግ ናቸው።",
+   "version": "1",
+   "access": "public"
+  }
+ ]
+}

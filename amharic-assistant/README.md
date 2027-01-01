@@ -76,6 +76,21 @@ bought. Products, stores and orders are made up (`data/demo_shop.json`, `adapter
 checked by a native speaker. Start llama-server with `--cache-ram 2048`: with 1024 the instructions of the added calls push each other out
 and now and then an answer takes 40 seconds longer.
 
+The stores are other companies. `ports.Shop` is the only door to them: they get the customer's number at the shop when orders are asked for, and
+nothing else. No balance, message, feeling or bank customer number leaves, and the audit log of a shop message keeps neither its words nor the thing.
+
+### One pack for each company, and a shop of its own
+
+`ASSISTANT_PACK=folder` loads everything about one company from `pack.json` in that folder (`packs.py`); no bank or shop is named in the code or in
+the model's shared instructions. `"parts": ["bank", "shop"]` is a bank's app with a shop inside. `"parts": ["shop"]` is a shop of its own
+(`shop_only.py`): no account is connected, and the model has no word for a transfer, a bill or a balance. `data/packs/demo_shop` is a made-up one:
+
+```bash
+ASSISTANT_PACK=data/packs/demo_shop ASSISTANT_GEMMA_DIR=... uv run --no-sync uvicorn bank_assistant.api.app:app --port 8000
+```
+
+It still needs the private chat package for reading numbers and for the safety words. A real company's pack stays outside this repository.
+
 ## The customer's own transactions
 
 With `ASSISTANT_UNDERSTAND=on` the assistant answers questions such as "how much did I spend this month", "compare it with

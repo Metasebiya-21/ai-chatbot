@@ -57,13 +57,14 @@ class Meant:
 
 
 class Mind(Oracle):
-    def __init__(self, model, documents: list[Document], names: Names | None, prompt: str, strength: float = 0.0, addon: int = 0) -> None:
+    def __init__(self, model, documents: list[Document], names: Names | None, prompt: str, strength: float = 0.0, addon: int = 0, grammar: str = GRAMMAR) -> None:
         """strength: of the trained add-on for this call. 0 is the plain model. addon: which one, in the order llama-server loaded them."""
         super().__init__(model, documents, names)
         pages = "\n".join(f"[{i}] {d.title}፦ {d.text}" for i, d in enumerate(self._pages, 1))
         self._system = prompt.replace("{names}", f" {names.all()}" if names else "").replace("{pages}", pages)
         self._strength = strength
         self._lora = [{"id": addon, "scale": strength}]
+        self._grammar = grammar
         self._kept = ""
         self._held: list[dict[str, str]] = []  # the chat that stands behind the pages in the slot
         self._closest = Bm25Retriever(self._pages)
@@ -114,7 +115,7 @@ class Mind(Oracle):
         return Meant(want if want in WANTS else "again", details, reply, pages, facts, line)
 
     def _say(self, messages: list[dict[str, str]], max_tokens: int = 240) -> str:
-        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR, lora=self._lora)
+        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=self._grammar, lora=self._lora)
 
 
 def one_question(reply: str) -> str:

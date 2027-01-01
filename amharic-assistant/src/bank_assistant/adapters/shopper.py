@@ -125,7 +125,7 @@ what: orders | item: ምንጣፍ
 Message: ያዘዝኩትን ወንበር አልፈልገውም
 what: cancel order | item: ወንበር"""
 
-TELL = """You are the assistant of an app in Ethiopia that holds the customer's bank account and a shop. The customer asked about the shop. Code has looked it up: the FACTS. Answer in natural, warm, spoken Amharic, always polite to the customer (እርስዎ), like a helpful friend who knows the shop and not like a seller.
+TELL = """You are the assistant of an app in Ethiopia that holds the customer's bank account. Beside it is a shop with many stores. The customer asked about the shop. Code has looked it up: the FACTS. Answer in natural, warm, spoken Amharic, always polite to the customer (እርስዎ), like a helpful friend who knows the shop and not like a seller.
 
 - First answer exactly what they asked. Then what helps them choose. One to three short sentences. Of a list, name two things, three at most, each with their prices; the customer sees the list on the screen.
 - Say each thing by its name in the FACTS and copy every number exactly, beside the thing it belongs to. Never work out a number yourself.
@@ -134,6 +134,7 @@ TELL = """You are the assistant of an app in Ethiopia that holds the customer's 
 - Never push them to buy, never hurry them. When they are short of money, sad or worried, be gentle and suggest nothing more expensive.
 - Whether they can afford it: say the full price, what stays in the account and how much that is for a day until the salary, if the FACTS have it. Leave the decision to them.
 - FEELING is how they feel. Answer it first, in one short sentence that fits what they said. With none, say nothing about feelings. With an angry customer stay calm and do not defend the shop.
+- The stores see nothing of their account or of this talk. Say so only if they ask.
 - You have bought, paid, sent or cancelled nothing. Putting something in the basket is not buying it.
 - You may end with one short question that fits, never two: for whom it is, which one they like, or whether to put it in the basket. No lists, no markdown, no English.
 
@@ -159,8 +160,21 @@ FACTS: «በር» በሱቁ ውስጥ አልተገኘም; በሱቁ ያሉት �
 ይቅርታ፣ በር ሱቁ ውስጥ የለም። የቤት ዕቃዎች፣ ልብስና ጫማ ግን አሉ።"""
 
 
+# A shop of its own: no account, so nothing about one, and not the example that shows a balance.
+ALONE = (("of an app in Ethiopia that holds the customer's bank account. Beside it is a shop with many stores. The", "of an online shop in Ethiopia with many stores. The"),
+         ("say the full price, what stays in the account and how much that is for a day until the salary, if the FACTS have it. Leave", "say the full price, and that you cannot see their account. Leave"),
+         ("- The stores see nothing of their account or of this talk. Say so only if they ask.\n", ""))
+TELL_ALONE = TELL[:TELL.index("FEELING: none\nQUESTION: ቀዩን")] + TELL[TELL.index("FEELING: angry\nQUESTION"):]
+for _old, _new in ALONE:
+    TELL_ALONE = TELL_ALONE.replace(_old, _new)
+
+
 class Shopper(Teller):
     """Uses the same model, add-on and waiting line as the bank's short calls."""
+
+    def __init__(self, model, strength: float = 0.0, addon: int = 0, alone: bool = False) -> None:
+        super().__init__(model, strength, addon)
+        self._tell = TELL_ALONE if alone else TELL
 
     def read(self, text: str, visit: Visit) -> str:
         front = f"Before: {visit.last[0]} => {visit.last[1]}\n" if visit.last and len(text.split()) <= SHORT else ""
@@ -169,11 +183,11 @@ class Shopper(Teller):
         return self._say(READ, f"{front}Message: {text}", 80, grammar=GRAMMAR)
 
     def tell(self, text: str, facts: tuple[str, ...], mood: str = "none") -> str:
-        reply = self._say(TELL, f"FEELING: {mood}\nQUESTION: {text}\nFACTS: {'; '.join(facts)}", 220, grammar=TELL_GRAMMAR)
+        reply = self._say(self._tell, f"FEELING: {mood}\nQUESTION: {text}\nFACTS: {'; '.join(facts)}", 220, grammar=TELL_GRAMMAR)
         return one_question(" ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።"))
 
     def warm_up(self) -> None:
-        for system in (READ, TELL):
+        for system in (READ, self._tell):
             self._say(system, "Message: ሰላም", 1)
 
 

@@ -45,6 +45,8 @@ NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
 
 class Understanding:
+    no_answer = replies.NO_ANSWER
+
     def __init__(self, mind, talker, base, teller: Teller | None = None, shopping=None) -> None:
         """mind: the model's one call. talker: reads digits and knows what may be said. base: the Assistant this replaces,
         for the parts that stay as they were: the bank, the names, the lost card and the advice."""
@@ -62,10 +64,13 @@ class Understanding:
         text = text.strip()
         reply = self._reply(session, text, trace)
         reply.trace = trace.steps
+        steps, written = trace.steps, mask(text[:MAX_CHARS])
+        if any(x["step"] in ("read shop", "shop") for x in steps):  # the bank's log does not keep what somebody buys
+            steps, written = [{k: x[k] for k in ("step", "ms", "feeling", "wants", "look", "card", "sent to the shop") if k in x} for x in steps], "(shop)"
         self._base._audit.record({
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],
-            "text": mask(text[:MAX_CHARS]), "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
-            "accounts_shown": [a.masked for a in reply.accounts], "ms": round((time.perf_counter() - start) * 1000, 1), "trace": trace.steps})
+            "text": written, "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
+            "accounts_shown": [a.masked for a in reply.accounts], "ms": round((time.perf_counter() - start) * 1000, 1), "trace": steps})
         return reply
 
     # ---------- what never waits for the model ----------
@@ -296,7 +301,7 @@ class Understanding:
         if meant.pages:  # the bank's own words
             session.offered = meant.pages[1:3]
             return Reply(ReplyKind.ANSWER, meant.pages[0].text, source=meant.pages[0], options=tuple(Option(p.title, p.title) for p in session.offered))
-        return Reply(ReplyKind.UNSURE, replies.NO_ANSWER if meant.want == "ask" else replies.SAY_AGAIN, options=self.start)
+        return Reply(ReplyKind.UNSURE, self.no_answer if meant.want == "ask" else replies.SAY_AGAIN, options=self.start)
 
     def _checked(self, history: list[dict[str, str]], meant: Meant, told: str) -> tuple[str | None, str]:
         reply = meant.reply

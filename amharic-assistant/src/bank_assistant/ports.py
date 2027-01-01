@@ -11,6 +11,7 @@ from typing import Any, Protocol
 
 from bank_assistant.flows import Reading, Task
 from bank_assistant.models import Account, Document, Hit, Route, Routing, Talked, Transaction, Transcript
+from bank_assistant.shop import Order, Product
 
 
 class BankUnavailable(Exception):
@@ -149,6 +150,18 @@ class TextToSpeech(Protocol):
     """Gets text with every number already in words (see spoken.py). Returns a WAV file."""
 
     def speak(self, text: str) -> bytes: ...
+
+
+class Shop(Protocol):
+    """The stores, which are other companies. What is not a parameter here is never sent to it."""
+
+    def products(self) -> list[Product]:
+        """The whole list, kept on this side, so that a search tells the shop nothing."""
+        ...
+
+    def orders(self, number: str) -> list[Order]:
+        """number: the customer's number at the shop, never the bank's."""
+        ...
 
 
 class AuditLog(Protocol):

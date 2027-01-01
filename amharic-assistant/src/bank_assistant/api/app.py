@@ -33,6 +33,7 @@ from bank_assistant.build import build_assistant
 from bank_assistant.models import Session, Transcript
 from bank_assistant.banks import Banks
 from bank_assistant.names import Names
+from bank_assistant.packs import Pack
 from bank_assistant import clips, gemination, replies, spoken, turns
 from bank_assistant.ports import SpeechToText, TextToSpeech
 from bank_assistant.wire import to_json
@@ -203,7 +204,7 @@ def _switched_on(name: str, default: str) -> bool:
 
 def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None,
                voice: TextToSpeech | None = None, on_stop: Callable[[], None] | None = None,
-               grader_a: dict[str, bool] | None = None, check_answer: bool | None = None, warm_up: list[Callable[[], None]] | None = None) -> FastAPI:
+               grader_a: dict[str, bool] | None = None, check_answer: bool | None = None, warm_up: list[Callable[[], None]] | None = None, title: str = "") -> FastAPI:
     """warm_up: what the chat model reads once at the start. Fixed replies work meanwhile, and "ready" says when it is done.
     grader_a: how grader A starts, for each of "documents" and "advice" that has one. It becomes switches on the screen.
     check_answer: how "answer or say not found" starts, or None when there is no such check."""
@@ -237,7 +238,7 @@ def create_app(assistant: Assistant, bank: DemoBank, speech: SpeechToText | None
         notes = {part: getattr(part, "waiting", "") for part in (speech, voice) if part is not None}  # what is still installing
         if not warmed.is_set():
             notes["model"] = "The chat model is still starting, so the first answers can be slow."
-        return {"customers": bank.customers(), "ready": warmed.is_set(), "speech": notes.get(speech) == "", "voice": notes.get(voice) == "",
+        return {"title": title, "customers": bank.customers(), "ready": warmed.is_set(), "speech": notes.get(speech) == "", "voice": notes.get(voice) == "",
                 "late_note": " ".join(n for n in notes.values() if n),
                 "own_documents": assistant.start is not replies.START, "start": [o.say for o in assistant.start], "grader_a": grader_a or {}, "check_answer": check_answer}
 
@@ -327,8 +328,32 @@ def _nli_from_env():
     return NliChecker(Path(folder), by_sentence=_switched_on("ASSISTANT_NLI_BY_SENTENCE", "on"))
 
 
+def _shop_app(pack: Pack) -> FastAPI:
+    """A shop of its own. Nothing of a bank is loaded: no accounts, no bank pages, no advice about money."""
+    from bank_assistant.adapters.demo_shop import DemoShop
+    from bank_assistant.adapters.shopper import Shopper
+    from bank_assistant.search import load_documents
+    from bank_assistant.shop_only import ShopAssistant, ShopTeller, shop_mind
+    from bank_assistant.shopping import Shopping
+    if not (talker := _talker_from_env()) or talker.slots < 2:
+        raise RuntimeError("A shop of its own needs the chat model (ASSISTANT_GEMMA_DIR) and llama-server with -np 2.")
+    how = float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")), int(os.getenv("ASSISTANT_MIND_ADDON", "0"))
+    goods, mind, teller = DemoShop(pack.files["shop"]), shop_mind(talker, load_documents(pack.files["pages"]), pack.name, *how), ShopTeller(talker, *how)
+    shopping = Shopping(goods, Shopper(talker, *how, alone=True), talker, None, lambda customer: customer)  # the login is the shop's own
+    audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
+    speech = _late(LateSpeech, "SPEECH", _speech_from_env)
+    voice = _late(LateVoice, "VOICE", partial(_voice_from_env, speech))
+    assistant = ShopAssistant(mind, talker, teller, shopping, audit, pack.name, pack.start)
+    return create_app(assistant, goods, speech, voice, talker.close, warm_up=[m.warm_up for m in (mind, teller, shopping)], title=pack.name)
+
+
 def _default_app() -> FastAPI:
     data = ROOT / "data"
+    if folder := os.getenv("ASSISTANT_PACK"):
+        pack = Pack.load(Path(folder))
+        if pack.shop_only:
+            return _shop_app(pack)
+        os.environ.update(pack.settings())
     bank = DemoBank(data / "demo_bank.json")
     audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
     speech = _late(LateSpeech, "SPEECH", _speech_from_env)
@@ -370,7 +395,8 @@ def _default_app() -> FastAPI:
             from bank_assistant.adapters import shopper
             from bank_assistant.adapters.demo_shop import DemoShop
             from bank_assistant.shopping import Shopping
-            shopping = Shopping(DemoShop(data / "demo_shop.json"), shopper.Shopper(talker, strength, addon), talker, bank)
+            goods = DemoShop(Path(os.getenv("ASSISTANT_SHOP_FILE", data / "demo_shop.json")))
+            shopping = Shopping(goods, shopper.Shopper(talker, strength, addon), talker, bank, goods.joined)
             more = ((shopper.AIM, shopper.MEANS, shopper.EXAMPLES, shopper.INSTEAD),)
         teller = Teller(talker, strength, addon, more)
         assistant = Understanding(mind, talker, assistant, teller, shopping)

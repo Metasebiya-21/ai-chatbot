@@ -189,7 +189,8 @@ def chosen(visit: Visit, products: list[Product], look: Look) -> list[Product]:
 
 
 def look_up(look: Look, visit: Visit, products: list[Product], orders: list[Order], today: date,
-            rows: list[Transaction] | None = None, available: Decimal | None = None) -> Found:
+            rows: list[Transaction] | None = None, available: Decimal | None = None, bank: bool = True) -> Found:
+    """bank: False in a shop of its own, where no account can be seen."""
     visit.asked, visit.card = "", ""
     visit.way = look.way or visit.way
     if look.what in ("orders", "cancel order"):
@@ -229,7 +230,7 @@ def look_up(look: Look, visit: Visit, products: list[Product], orders: list[Orde
         visit.shown = wanted[:SHOWN]
         return Found(("ከእነዚህ የትኛው እንደሆነ መጠየቅ አለበት", *map(product_line, visit.shown)), tuple(visit.shown))
     if look.what == "afford":
-        return _afford(look, visit, wanted, rows or [], available, today)
+        return _afford(look, visit, wanted, rows or [], available, today, bank)
     for p in wanted:
         if not p.stock:
             return Found((f"{p.name} አልቋል፣ መቼ እንደሚመጣ አይታወቅም",))
@@ -242,7 +243,7 @@ def look_up(look: Look, visit: Visit, products: list[Product], orders: list[Orde
         visit.basket[p.id] = x
     if look.what == "add":
         return Found((f"ወደ ጋሪው ገብቷል፦ {'፣ '.join(p.name for p in wanted)}", *_basket(visit).facts, "ገና ምንም አልተገዛም"))
-    return _checkout(visit, wanted[0].store, available)
+    return _checkout(visit, wanted[0].store, available, bank)
 
 
 def _find(look: Look, visit: Visit, products: list[Product]) -> Found:
@@ -277,7 +278,7 @@ def _basket(visit: Visit) -> Found:
     return Found((f"በጋሪው ያለው፦ {' / '.join(parts)}", f"የዕቃዎቹ ድምር፦ {birr(sum((x.sum for x in lines), Decimal(0)))}"), tuple(x.product for x in lines))
 
 
-def _afford(look: Look, visit: Visit, wanted: list[Product], rows: list[Transaction], available: Decimal | None, today: date) -> Found:
+def _afford(look: Look, visit: Visit, wanted: list[Product], rows: list[Transaction], available: Decimal | None, today: date, bank: bool = True) -> Found:
     """The bank's figures for a thing from the shop: what stays, until when it must last, and how much a day that is."""
     visit.shown = wanted[:SHOWN] if not look.picks else visit.shown
     count = look.count or 1
@@ -287,7 +288,7 @@ def _afford(look: Look, visit: Visit, wanted: list[Product], rows: list[Transact
     name = " እና ".join(p.name for p in wanted)
     facts = [f"{name}፦ {birr(price)}፣ ከነማድረሻው በጠቅላላ {birr(total)}"]
     if available is None:
-        return Found((*facts, "የሂሳቡን ቀሪ አሁን ማየት አልተቻለም"), tuple(wanted))
+        return Found((*facts, "የሂሳቡን ቀሪ አሁን ማየት አልተቻለም" if bank else "ይህ ረዳት የደንበኛውን የባንክ ሂሳብ አያይም"), tuple(wanted))
     money = planning.facts(planning.Plan(goals={name: total}), rows, today, available)
     if available < total:
         return Found((*facts, f"አሁን በሂሳቡ ያለው፦ {birr(available)}", f"ለዚህ የሚጎድለው፦ {birr(total - available)}", *(f for f in money if f.startswith("የሚቀጥለው ደሞዝ"))), tuple(wanted))
@@ -301,12 +302,14 @@ REVIEW = "የግዢው ዝርዝር ይህ ነው። ልክ ከሆነ «አዎ»
 MORE_STORES = " ከ{names} የመረጧቸው በሌላ ክፍያ ይከፈላሉ።"
 SHORT = "ጠቅላላው {total} ነው፣ በሂሳብዎ ያለው ግን {available} ነው። ስለዚህ አሁን መግዛት አይቻልም፤ ዕቃው በጋሪዎ ይቆያል።"
 REVIEW_CANCEL = "ይህ ትዕዛዝ ይሰረዝ? ልክ ከሆነ «አዎ» ይበሉ። እስካሁን አልተሰረዘም።"
-BOUGHT = "ይህ ማሳያ ስለሆነ ምንም አልተገዛም፣ ምንም አልተከፈለም። በእውነተኛው መተግበሪያ እዚህ ላይ በፒንዎ ያጸድቃሉ።"
+BOUGHT = "ይህ ማሳያ ስለሆነ ምንም አልተገዛም፣ ምንም አልተከፈለም። በእውነተኛው መተግበሪያ እዚህ ላይ ክፍያውን ራስዎ ያጸድቃሉ።"
 UNBOUGHT = "ይህ ማሳያ ስለሆነ ትዕዛዙ አልተሰረዘም። በእውነተኛው መተግበሪያ እዚህ ላይ ይሰረዛል።"
+NOT_JOINED = "ትዕዛዞችዎን ማየት የምችለው የሱቅ መለያዎ ከዚህ ጋር ሲገናኝ ብቻ ነው፣ እስካሁን ግን አልተገናኘም።"
+NOTHING_OPEN = "እስካሁን የተመረጠ ዕቃ የለም። ምን ልፈልግልዎት?"
 LEFT_IT = "እሺ፣ ትቼዋለሁ። ምንም አልተከፈለም።"
 
 
-def _checkout(visit: Visit, store: Store, available: Decimal | None) -> Found:
+def _checkout(visit: Visit, store: Store, available: Decimal | None, bank: bool = True) -> Found:
     """One missing thing at a time, then the card. One card for one store, because each store is paid on its own."""
     lines = [x for x in visit.basket.values() if x.product.store == store]
     for x in lines:
@@ -322,6 +325,7 @@ def _checkout(visit: Visit, store: Store, available: Decimal | None) -> Found:
         return Found((), say=SHORT.format(total=birr(total), available=birr(available)))
     rows = [(x.product.name + (f" ×{x.count}" if x.count > 1 else ""), "፣ ".join(v for v in (x.size and f"ቁጥር {x.size}", x.colour, birr(x.sum)) if v)) for x in lines]
     rows += [("ሱቅ", store.name), ("ማድረሻ", birr(way)) if way else ("መውሰጃ", f"{store.pickup}፣ ራስዎ ይወስዳሉ"), ("ጠቅላላ", birr(total))]
+    rows += [("ሱቁ የሚያገኘው", f"የዕቃው ዝርዝር፣ ስም{'፣ ስልክና አድራሻ' if way else 'ና ስልክ'}። የሂሳብ መረጃ አያገኝም")] if bank else []
     others = list(dict.fromkeys(x.product.store.name for x in visit.basket.values() if x.product.store != store))
     visit.card = "buy"
     return Found((), say=REVIEW + (MORE_STORES.format(names="፣ ከ".join(others)) if others else ""), card=Card("ከሱቅ መግዛት", tuple(rows)))
