@@ -18,6 +18,8 @@ Each has its own `pyproject.toml`, environment and tests. Run commands from the 
 - **Amharic is the default language** of everything a customer sees or hears. The notes around the demo, the code
   and the docs are in English.
 - Amharic text written by Claude has not been checked by a native speaker. Say so when you add or change any.
+- **Governing rule (the owner, 2027-01-01):** a store gets only the order, name, phone number and address. A customer's balance and chat are shared
+  with nobody, and what is logged is anonymous. `store_door.py` is the only way out to a store; never add a field, a note or a second way.
 - Real customer data must stay in Ethiopia: never add a call that sends customer text or audio to an outside service.
 
 ## Amharic bank assistant
@@ -77,6 +79,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_NAMES` | JSON file with what the bank and its app are called and how people say it (`names.py`). They become "this bank" and "the app" in a message, and the assistant says them when asked who it is. It can also name another product of the bank, such as a wallet: questions about that are only answered from documents that name it. `run.sh` uses `private/names.json`. Real names stay out of this repository |
 | `ASSISTANT_BANKS` | JSON file with the other banks, how people say their names, and how many digits their account numbers usually have (`banks.py`). An empty `digits` means not certain, and then the length is not checked. `run.sh` uses `private/banks.json` |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
+| `ASSISTANT_AUDIT_WORDS` | `on` or `off` (default). With `ASSISTANT_UNDERSTAND` the log holds what was decided and no words, names or sums. `on` adds the masked words: only for tests with made-up customers |
 
 ### How it decides
 

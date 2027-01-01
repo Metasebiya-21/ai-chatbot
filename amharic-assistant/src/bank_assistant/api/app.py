@@ -335,11 +335,12 @@ def _shop_app(pack: Pack) -> FastAPI:
     from bank_assistant.search import load_documents
     from bank_assistant.shop_only import ShopAssistant, ShopTeller, shop_mind
     from bank_assistant.shopping import Shopping
+    from bank_assistant.store_door import StoreDoor
     if not (talker := _talker_from_env()) or talker.slots < 2:
         raise RuntimeError("A shop of its own needs the chat model (ASSISTANT_GEMMA_DIR) and llama-server with -np 2.")
     how = float(os.getenv("ASSISTANT_MIND_STRENGTH", "0")), int(os.getenv("ASSISTANT_MIND_ADDON", "0"))
     goods, mind, teller = DemoShop(pack.files["shop"]), shop_mind(talker, load_documents(pack.files["pages"]), pack.name, *how), ShopTeller(talker, *how)
-    shopping = Shopping(goods, Shopper(talker, *how, alone=True), talker, None, lambda customer: customer)  # the login is the shop's own
+    shopping = Shopping(StoreDoor(goods, goods.placed, goods.contact), Shopper(talker, *how, alone=True), talker, None)
     audit = JsonlAudit(Path(os.getenv("ASSISTANT_AUDIT_FILE", ROOT / "logs" / "audit.jsonl")))
     speech = _late(LateSpeech, "SPEECH", _speech_from_env)
     voice = _late(LateVoice, "VOICE", partial(_voice_from_env, speech))
@@ -395,8 +396,9 @@ def _default_app() -> FastAPI:
             from bank_assistant.adapters import shopper
             from bank_assistant.adapters.demo_shop import DemoShop
             from bank_assistant.shopping import Shopping
+            from bank_assistant.store_door import StoreDoor
             goods = DemoShop(Path(os.getenv("ASSISTANT_SHOP_FILE", data / "demo_shop.json")))
-            shopping = Shopping(goods, shopper.Shopper(talker, strength, addon), talker, bank, goods.joined)
+            shopping = Shopping(StoreDoor(goods, goods.placed, goods.contact), shopper.Shopper(talker, strength, addon), talker, bank)
             more = ((shopper.AIM, shopper.MEANS, shopper.EXAMPLES, shopper.INSTEAD),)
         teller = Teller(talker, strength, addon, more)
         assistant = Understanding(mind, talker, assistant, teller, shopping)

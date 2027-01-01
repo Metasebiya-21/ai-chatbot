@@ -48,5 +48,16 @@
  {"id": "cof", "store": "abay", "kind": "food", "name": "የተቆላ ቡና", "words": "ቡና", "about": "1 ኪሎ", "price": "890", "stock": 15}, 
  {"id": "sug", "store": "abay", "kind": "food", "name": "ስኳር", "words": "ስኳር", "about": "2 ኪሎ", "price": "260", "stock": 0}, 
  {"id": "bll", "store": "abay", "kind": "sport", "name": "የእግር ኳስ", "words": "ኳስ", "about": "ቁጥር 5", "price": "850", "stock": 7, "for": ["boy", "girl"]}], 
-"joined": {"selam": "K-3081", "dawit": "K-3112", "hana": "K-3140"},
-"orders": {"K-3081": [{"number": "2041", "product": "bl1", "count": 1, "status": "on the way", "days_ago": 2, "due_in": 1, "way": "delivery"}, {"number": "2057", "product": "bk1", "count": 1, "status": "confirmed", "days_ago": 0, "due_in": 2, "way": "delivery"}, {"number": "1988", "product": "cof", "count": 2, "status": "delivered", "days_ago": 9, "due_in": null, "way": "pickup"}], "K-3112": [], "K-3140": [{"number": "2060", "product": "tv1", "count": 1, "status": "waiting", "days_ago": 0, "due_in": 3, "way": "delivery"}]}}
+"people": {
+ "selam": {"name": "ሰላም ታደሰ", "phone": "0900000001", "address": "ቦሌ፣ ወረዳ 03፣ የቤት ቁጥር 112", "orders": ["2041", "2057", "1988"]},
+ "K-3081": {"name": "ሰላም ታደሰ", "phone": "0900000001", "address": "ቦሌ፣ ወረዳ 03፣ የቤት ቁጥር 112", "orders": ["2041", "2057", "1988"]},
+ "dawit": {"name": "ዳዊት ከበደ", "phone": "0900000002", "address": "ፒያሳ፣ ወረዳ 01፣ የቤት ቁጥር 45", "orders": []},
+ "K-3112": {"name": "ዳዊት ከበደ", "phone": "0900000002", "address": "ፒያሳ፣ ወረዳ 01፣ የቤት ቁጥር 45", "orders": []},
+ "hana": {"name": "ሃና ግርማ", "phone": "0900000003", "address": "መገናኛ፣ ወረዳ 08፣ የቤት ቁጥር 7", "orders": ["2060"]},
+ "K-3140": {"name": "ሃና ግርማ", "phone": "0900000003", "address": "መገናኛ፣ ወረዳ 08፣ የቤት ቁጥር 7", "orders": ["2060"]},
+ "yonas": {"name": "ዮናስ አለሙ", "phone": "0900000004", "address": "ሳሪስ፣ ወረዳ 05፣ የቤት ቁጥር 210", "orders": []}},
+"orders": [
+ {"number": "2041", "product": "bl1", "count": 1, "status": "on the way", "days_ago": 2, "due_in": 1, "way": "delivery"},
+ {"number": "2057", "product": "bk1", "count": 1, "status": "confirmed", "days_ago": 0, "due_in": 2, "way": "delivery"},
+ {"number": "1988", "product": "cof", "count": 2, "status": "delivered", "days_ago": 9, "due_in": null, "way": "pickup"},
+ {"number": "2060", "product": "tv1", "count": 1, "status": "waiting", "days_ago": 0, "due_in": 3, "way": "delivery"}]}

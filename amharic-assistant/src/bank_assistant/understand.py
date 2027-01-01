@@ -12,6 +12,7 @@ What is fixed protects the customer: secrets, digits, the read-back, the card, t
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import replace
 import time
@@ -44,6 +45,17 @@ OPEN = re.compile(r"^\[open:.*?\] ")
 NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
 
+LOGGED = ("step", "ms", "feeling", "wants", "want", "details", "look", "card", "pages", "kind", "asked", "sent to the store", "a store would get", "refused for the store")
+
+
+def anonymous(text: str, steps: list[dict]) -> dict:
+    """What the log keeps of a message: what was decided and how long it took, never the customer's or the model's words, a name or a sum.
+    ASSISTANT_AUDIT_WORDS=on keeps the masked words as well: only for tests with made-up customers."""
+    if os.getenv("ASSISTANT_AUDIT_WORDS", "off").strip().lower() == "on":
+        return {"text": mask(text[:MAX_CHARS]), "trace": steps}
+    return {"trace": [{k: s[k] for k in LOGGED if k in s} for s in steps]}
+
+
 class Understanding:
     no_answer = replies.NO_ANSWER
 
@@ -64,13 +76,10 @@ class Understanding:
         text = text.strip()
         reply = self._reply(session, text, trace)
         reply.trace = trace.steps
-        steps, written = trace.steps, mask(text[:MAX_CHARS])
-        if any(x["step"] in ("read shop", "shop") for x in steps):  # the bank's log does not keep what somebody buys
-            steps, written = [{k: x[k] for k in ("step", "ms", "feeling", "wants", "look", "card", "sent to the shop") if k in x} for x in steps], "(shop)"
         self._base._audit.record({
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],
-            "text": written, "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
-            "accounts_shown": [a.masked for a in reply.accounts], "ms": round((time.perf_counter() - start) * 1000, 1), "trace": steps})
+            "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
+            "accounts_shown": len(reply.accounts), "ms": round((time.perf_counter() - start) * 1000, 1), **anonymous(text, trace.steps)})
         return reply
 
     # ---------- what never waits for the model ----------

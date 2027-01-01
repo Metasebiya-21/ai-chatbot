@@ -13,6 +13,7 @@ from bank_assistant.models import ReplyKind, Session
 from bank_assistant.packs import Pack
 from bank_assistant.search import load_documents
 from bank_assistant.shopping import Shopping
+from bank_assistant.store_door import StoreDoor
 from test_shop import Words
 from test_understand import Model
 
@@ -30,7 +31,7 @@ def alone(*said, shop_says=(), **model):
     talker = Lines(*said)
     for k, v in model.items():
         setattr(talker, k, v)
-    shopping = Shopping(DemoShop(pack.files["shop"]), Words(*shop_says), talker, None, lambda c: c)
+    shopping = Shopping(StoreDoor(goods := DemoShop(pack.files["shop"]), goods.placed, goods.contact), Words(*shop_says), talker, None)
     mind = shop_only.shop_mind(talker, load_documents(pack.files["pages"]), pack.name)
     return shop_only.ShopAssistant(mind, talker, shop_only.ShopTeller(talker), shopping, MemoryAudit(), pack.name, pack.start), Session("s", "K-3081")
 

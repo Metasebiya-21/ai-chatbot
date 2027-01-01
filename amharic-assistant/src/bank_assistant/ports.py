@@ -153,15 +153,13 @@ class TextToSpeech(Protocol):
 
 
 class Shop(Protocol):
-    """The stores, which are other companies. What is not a parameter here is never sent to it."""
+    """A store's own system, another company's. Only store_door.py may call it: what is not a parameter here is never sent."""
 
     def products(self) -> list[Product]:
-        """The whole list, kept on this side, so that a search tells the shop nothing."""
+        """The whole list, kept on this side, so that a search tells the store nothing."""
         ...
 
-    def orders(self, number: str) -> list[Order]:
-        """number: the customer's number at the shop, never the bank's."""
-        ...
+    def order(self, number: str) -> Order | None: ...
 
 
 class AuditLog(Protocol):

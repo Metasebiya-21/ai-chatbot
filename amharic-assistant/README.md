@@ -76,8 +76,12 @@ bought. Products, stores and orders are made up (`data/demo_shop.json`, `adapter
 checked by a native speaker. Start llama-server with `--cache-ram 2048`: with 1024 the instructions of the added calls push each other out
 and now and then an answer takes 40 seconds longer.
 
-The stores are other companies. `ports.Shop` is the only door to them: they get the customer's number at the shop when orders are asked for, and
-nothing else. No balance, message, feeling or bank customer number leaves, and the audit log of a shop message keeps neither its words nor the thing.
+The stores are other companies. `store_door.py` is the only door to them, and builds the whole message itself from fixed fields: the products, sizes
+and counts from the store's own list, and the name, phone number and, for a delivery, the address that the customer entered in the app. Nothing from
+the chat can enter it, there is no field for a note, and a name or an address that looks like money or an account number stops the whole message.
+Where an order is, is asked by the order's number alone. `tests/test_store_door.py` tries to get more out. This release sends nothing at all.
+
+The log of this version holds what was decided and how long it took, but no words, names or sums (`ASSISTANT_AUDIT_WORDS=on` only for tests).
 
 ### One pack for each company, and a shop of its own
 

@@ -4,17 +4,14 @@
         -> code: each detail against the customer's own words, the look-up, the basket, every sum (shop.py)
         -> the model words the facts, and code checks numbers, prices and claims; or, on the way to a payment, a fixed sentence and a card
 
-Chat, memory, feelings and the safety checks are the same as for the bank. The stores are other companies, so this file is the only
-door between the two (see ports.Shop): the shop gets the customer's number at the shop when orders are asked for, and nothing else. It never
-gets the bank's customer number, a balance, a message or a feeling. The bank's figures are read only for "can I afford it" and before a card,
+Chat, memory, feelings and the safety checks are the same as for the bank. The stores are other companies: everything to
+and from them goes through store_door.py, which lets only the order, the name, the phone number and the address out. The bank's figures are read only for "can I afford it" and before a card,
 and only the customer sees them. A card waits for a yes in the very next message only.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -24,8 +21,9 @@ from bank_assistant.adapters.teller import details
 from bank_assistant.amharic import fold, heard_dont, mask, stems
 from bank_assistant.assistant import CLAIMS, NO, STOP, YES
 from bank_assistant.models import Reply, ReplyKind, Session, Trace
-from bank_assistant.ports import BankAccounts, BankUnavailable, Shop
+from bank_assistant.ports import BankAccounts, BankUnavailable
 from bank_assistant.replies import SAY_AGAIN
+from bank_assistant.store_door import Refused, StoreDoor
 
 FAILED = (OSError, RuntimeError, KeyError, ValueError)
 ORDER_IT = re.compile(r"(?:(?:አዎ|እሺ|በቃ)[\s፣]+)?(?:እዘዝ|እዘዘው|እዘዥው|ይታዘዝ|ግዛ|ግዛው|ግዢው|ይሰረዝ|ሰርዝ|ሰርዘው|ሰርዢው|ልክ ነው)(?:ልኝ)?")
@@ -36,9 +34,9 @@ SUM = re.compile(r"(\d[\d,]*) ብር")
 
 
 class Shopping:
-    def __init__(self, goods: Shop, shopper: Shopper, talker, bank: BankAccounts | None, number_at_shop: Callable[[str], str | None]) -> None:
-        """bank: read only, None in a shop of its own. number_at_shop: the customer's number at the shop, or None until they have joined the two themselves."""
-        self._goods, self._shopper, self._talker, self._bank, self._number = goods, shopper, talker, bank, number_at_shop
+    def __init__(self, door: StoreDoor, shopper: Shopper, talker, bank: BankAccounts | None) -> None:
+        """bank: read only, None in a shop of its own."""
+        self._door, self._shopper, self._talker, self._bank = door, shopper, talker, bank
 
     def warm_up(self) -> None:
         self._shopper.warm_up()
@@ -59,7 +57,13 @@ class Shopping:
         bare = text.strip(" ።.!")
         yes = YES.fullmatch(bare) or ORDER_IT.fullmatch(bare) and (card == "cancel") == ("ሰር" in bare)
         if yes and not heard_dont(text):
-            with trace.step("shop", card=card, asked="confirmed, nothing done"):
+            with trace.step("shop", card=card, asked="confirmed, nothing done") as d:
+                if card == "buy":
+                    try:  # the message is made and checked, and sent nowhere
+                        d["a store would get"] = sorted(self._door.hand_over(session.customer_id, visit.paying, visit.way))
+                    except Refused as e:
+                        d["refused for the store"] = str(e)
+                        return Reply(ReplyKind.CHAT, shop.NO_CONTACT)
                 if card == "buy":
                     visit.basket.clear()
                 return Reply(ReplyKind.CHAT, shop.BOUGHT if card == "buy" else shop.UNBOUGHT)
@@ -89,13 +93,9 @@ class Shopping:
                 except BankUnavailable:
                     pass
             today = getattr(self._bank, "today", None) or date.today()
-            number = self._number(session.customer_id) if look.what in WITH_ORDERS else None
-            d["sent to the shop"] = "the customer's number there" if number else "nothing"
-            if not number and look.what in ("orders", "cancel order"):
-                visit.asked = ""
-                return Reply(ReplyKind.CHAT, shop.NOT_JOINED)
-            orders = [replace(o, product=_clean(o.product)) for o in self._goods.orders(number)] if number else []
-            found = shop.look_up(look, visit, [_clean(p) for p in self._goods.products()], orders, today, rows, available, self._bank is not None)
+            orders = self._door.orders(session.customer_id) if look.what in WITH_ORDERS else []
+            d["sent to the store"] = "order numbers" if orders else "nothing"
+            found = shop.look_up(look, visit, self._door.products(), orders, today, rows, available, self._bank is not None)
             d["result"] = f"{len(found.facts)} facts, {len(found.products)} products"
         if look.what == "afford":
             session.figures = True
@@ -163,12 +163,6 @@ def _swapped(reply: str, found: shop.Found) -> bool:
         if name and not SUM.search(text[max(at for at, n in places if n == name and at < m.start()):m.start()]) and _birr(m[1]) not in own[name] | others:
             return True
     return False
-
-
-def _clean(p: shop.Product) -> shop.Product:
-    """The shop's texts come from outside: short, and without the marks that part one fact from the next for the model."""
-    short = lambda text, most: " ".join(re.sub(r"[;|=<>{}\[\]\s]+", " ", text).split())[:most]
-    return replace(p, name=short(p.name, 60), about=short(p.about, 160), words=short(p.words, 200))
 
 
 def _birr(text: str) -> Decimal:

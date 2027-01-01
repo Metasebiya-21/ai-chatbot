@@ -12,13 +12,15 @@ from bank_assistant.adapters import shopper, teller
 from bank_assistant.adapters.demo_shop import DemoShop
 from bank_assistant.models import ReplyKind, Transaction
 from bank_assistant.shop import Look, Visit, look_up, search
-from bank_assistant.shopping import Shopping, _clean, _swapped
+from bank_assistant.shopping import Shopping, _swapped
+from bank_assistant.store_door import StoreDoor, _clean
 from bank_assistant.understand import Understanding
 from test_understand import talk
 
 TODAY = date(2027, 1, 1)
 GOODS = DemoShop(Path(__file__).parents[1] / "data" / "demo_shop.json")
 GOODS.today = TODAY
+DOOR = StoreDoor(GOODS, GOODS.placed, GOODS.contact)
 ALL = GOODS.products()
 RICH = Decimal(50000)
 
@@ -28,7 +30,7 @@ def names(**look):
 
 
 def ask(visit, available=RICH, rows=(), **look):
-    return look_up(Look(**look), visit, ALL, GOODS.orders("K-3081"), TODAY, list(rows), available)
+    return look_up(Look(**look), visit, ALL, DOOR.orders("selam"), TODAY, list(rows), available)
 
 
 class Words:
@@ -48,7 +50,7 @@ def chat(*said, feels=(), customer="selam"):
     made = talk()
     bank, session = made.assistant, made.session
     words, heard = Words(*said), list(feels)
-    bank.shopping = Shopping(GOODS, words, bank.talker, bank._base._bank, GOODS.joined)
+    bank.shopping = Shopping(DOOR, words, bank.talker, bank._base._bank)
     bank.teller.feel = lambda *a, **k: ("none", heard.pop(0) if heard else "shop")
     session.customer_id = customer
     return bank, session
@@ -171,45 +173,10 @@ def test_a_transfer_goes_on_after_the_shop():
     assert reply.products and s.task and s.task.details["recipient"] == "ጫልቱ" and reply.options
 
 
-class Watched:
-    """The shop company's side: writes down everything that reaches it."""
-    def __init__(self):
-        self.got = []
-
-    def products(self):
-        self.got.append("products")
-        return ALL
-
-    def orders(self, number):
-        self.got.append(number)
-        return GOODS.orders(number)
-
-
-def test_the_shop_learns_only_its_own_customer_number_and_only_for_orders():
-    bank, s = chat("what: afford | item: ሻርፕ", "ሻርፕ 750 ብር ነው።", "what: orders", "መንገድ ላይ ነው።")
-    bank.shopping._goods = shop_side = Watched()
-    bank.handle(s, "ሻርፕ ብገዛ ይበቃኛል")
-    assert set(shop_side.got) == {"products"}
-    bank.handle(s, "ያዘዝኩት የት ደረሰ")
-    assert set(shop_side.got) == {"products", "K-3081"}
-
-
-def test_no_orders_before_the_customer_has_joined_the_two():
-    bank, s = chat("what: orders", customer="yonas")
-    bank.shopping._goods = shop_side = Watched()
-    assert bank.handle(s, "ያዘዝኩት የት ደረሰ").text == shop.NOT_JOINED and not shop_side.got
-
-
 def test_the_bank_is_only_asked_when_money_is_the_question():
     bank, s = chat("what: find | item: ሻርፕ", "ሻርፕ 750 ብር ነው።")
     bank.shopping._bank = None  # any look at the account would fail
     assert bank.handle(s, "ሻርፕ አለ").products
-
-
-def test_the_banks_log_does_not_keep_what_somebody_buys():
-    bank, s = chat("what: find | item: ሻርፕ", "ሻርፕ 750 ብር ነው።")
-    bank.handle(s, "ሻርፕ አለ")
-    assert "ሻርፕ" not in str(bank._base._audit.entries[-1]) and "shop" in str(bank._base._audit.entries[-1])
 
 
 def test_the_shops_texts_cannot_bring_a_new_fact():

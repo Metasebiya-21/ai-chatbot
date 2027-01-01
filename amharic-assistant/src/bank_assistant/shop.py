@@ -101,6 +101,7 @@ class Visit:
     way: str = ""
     asked: str = ""  # the question that the shop asked last
     last: tuple[str, str] | None = None  # the last message about the shop and how it was read
+    paying: list[Line] = field(default_factory=list)  # what the card is about
     card: str = ""  # "buy" or "cancel": waits for a yes in the very next message, and for no other
 
     def seen(self) -> str:
@@ -310,7 +311,7 @@ SHORT = "ጠቅላላው {total} ነው፣ በሂሳብዎ ያለው ግን {ava
 REVIEW_CANCEL = "ይህ ትዕዛዝ ይሰረዝ? ልክ ከሆነ «አዎ» ይበሉ። እስካሁን አልተሰረዘም።"
 BOUGHT = "ይህ ማሳያ ስለሆነ ምንም አልተገዛም፣ ምንም አልተከፈለም። በእውነተኛው መተግበሪያ እዚህ ላይ ክፍያውን ራስዎ ያጸድቃሉ።"
 UNBOUGHT = "ይህ ማሳያ ስለሆነ ትዕዛዙ አልተሰረዘም። በእውነተኛው መተግበሪያ እዚህ ላይ ይሰረዛል።"
-NOT_JOINED = "ትዕዛዞችዎን ማየት የምችለው የሱቅ መለያዎ ከዚህ ጋር ሲገናኝ ብቻ ነው፣ እስካሁን ግን አልተገናኘም።"
+NO_CONTACT = "ስምዎ፣ ስልክዎ ወይም አድራሻዎ በመተግበሪያው ላይ አልተሟላም። ካስተካከሉት በኋላ እንደገና ይሞክሩ፣ ዕቃው በጋሪዎ ይቆያል። ምንም አልተከፈለም።"
 NOTHING_OPEN = "እስካሁን የተመረጠ ዕቃ የለም። ምን ልፈልግልዎት?"
 LEFT_IT = "እሺ፣ ትቼዋለሁ። ምንም አልተከፈለም።"
 
@@ -333,7 +334,7 @@ def _checkout(visit: Visit, store: Store, available: Decimal | None, bank: bool 
     rows += [("ሱቅ", store.name), ("ማድረሻ", birr(way)) if way else ("መውሰጃ", f"{store.pickup}፣ ራስዎ ይወስዳሉ"), ("ጠቅላላ", birr(total))]
     rows += [("ሱቁ የሚያገኘው", f"የዕቃው ዝርዝር፣ ስም{'፣ ስልክና አድራሻ' if way else 'ና ስልክ'}። የሂሳብ መረጃ አያገኝም")] if bank else []
     others = list(dict.fromkeys(x.product.store.name for x in visit.basket.values() if x.product.store != store))
-    visit.card = "buy"
+    visit.card, visit.paying = "buy", lines
     return Found((), say=REVIEW + (MORE_STORES.format(names="፣ ከ".join(others)) if others else ""), card=Card("ከሱቅ መግዛት", tuple(rows)))
 
 
