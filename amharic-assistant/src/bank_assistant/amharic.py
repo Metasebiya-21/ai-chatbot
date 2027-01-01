@@ -144,6 +144,16 @@ _BIG = {fold(w) for w in "መቶ ሺ ሺህ ሽህ ሚሊዮን".split()}
 _SECRET_NAME = re.compile(r"(?<!\w)[የበከለ]?ፒ[ንኔኑኗ]|ይለፍ|ማረጋገጫ|ፓስወርድ|[ሚም][ስሥ][ጥጢ]ር\w*\s+(?:ቁጥ[ርሬሩ]|ኮድ)|(?<!\w)(?:pin|otp|password)(?!\w)", re.I)
 
 
+def counted(text: str) -> set[int]:
+    """How many of something, from one to nine, in words: "three children", "my second shop". Other numbers are read as amounts."""
+    found = set()
+    for word in fold(text).split():
+        for w in (word, word[1:]) if word[0] in "የለበከ" else (word,):
+            found |= {int(n) for one, n in _ONES.items() if n != "0" and len(one) <= len(w) <= len(one) + 3
+                      and w[: len(one) - 1] + _to_sixth_order(w[len(one) - 1]) == one}
+    return found
+
+
 def names_secret(text: str) -> bool:
     return bool(_SECRET_NAME.search(text))
 

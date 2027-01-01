@@ -17,7 +17,7 @@ import time
 from dataclasses import replace
 
 from bank_assistant import balances, flows, replies, scams
-from bank_assistant.amharic import fold, heard_dont, hide, mask, tokens
+from bank_assistant.amharic import counted, fold, heard_dont, hide, mask, tokens
 from bank_assistant.assistant import CLAIMS, DONT, MAX_CHARS, NO, STOP, YES
 from bank_assistant.models import Document, Option, Reply, ReplyKind, Route, Session, Trace
 from bank_assistant.ports import BankUnavailable
@@ -162,7 +162,7 @@ class Understanding:
             return False
         numbers = self.talker.numbers(value)
         words = " ".join(re.findall(r"[^\W\d]{2,}", value.replace("ብር", " ")))
-        if numbers and not numbers <= self.talker.numbers(text):
+        if numbers and not numbers <= self.talker.numbers(text) | counted(text):
             return False
         return bool(numbers) and re.search(r"\d", value) is not None and (not words or self._heard(words, fold(text))) or self._heard(value, fold(text))
 
@@ -175,7 +175,7 @@ class Understanding:
         if NUMBERED.search(value) or "«" in value or len(new) != 1:
             return ""
         old = self.talker.numbers(session.notes.get(key))
-        if not new <= said and not (len(old) == 1 and said and min(new) in {o + d for o in old for n in said for d in (n, -n)}):
+        if not new <= said | counted(text) and not (len(old) == 1 and said and min(new) in {o + d for o in old for n in said for d in (n, -n)}):
             return ""
         told = fold(" ".join([text, *(m["content"] for m in session.chat if m["role"] == "user")]))
         return " ".join(w for w in value.split() if re.search(r"\d", w) or self._heard(w, told))

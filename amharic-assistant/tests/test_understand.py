@@ -207,6 +207,14 @@ def test_a_new_number_is_not_lost_for_a_word_beside_it():
     assert chat.session.notes.get("ገቢ") == "4000 ብር"  # nobody said 9000
 
 
+def test_a_count_said_in_words_is_kept():
+    chat = talk("talk | fact: ልጆች = 3\nእሺ።", "talk | fact: ሱቅ = 2ኛ ሱቅ አዳማ\nእሺ።", "talk | fact: መኪና = 4\nእሺ።")
+    chat("ሦስት ልጆች አሉኝ")
+    chat("ሁለተኛ ሱቅ አዳማ ልከፍት ነው")
+    chat("መኪና አለኝ")
+    assert [chat.session.notes.get(k) for k in ("ልጆች", "ሱቅ", "መኪና")] == ["3", "2ኛ ሱቅ አዳማ", ""]
+
+
 def test_a_sum_is_kept_only_if_it_adds_up():
     chat = talk("talk | fact: ቁጠባ = 12000 ብር\nእሺ።", "talk | fact: ቁጠባ = 15000 ብር\nእሺ።", "talk | fact: ቁጠባ = 14000 ብር\nእሺ።")
     chat("12000 ብር ቆጥቤያለሁ")
