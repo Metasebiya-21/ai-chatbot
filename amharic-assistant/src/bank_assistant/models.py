@@ -134,6 +134,7 @@ class Session:
     chat: list[dict[str, str]] = field(default_factory=list)  # the conversation as the model reads it (understand.py). A PIN never gets in
     notes: Notes = field(default_factory=Notes)  # what the customer told about themselves
     numbers: list[str] = field(default_factory=list)  # the last account and phone numbers given in this chat
+    misused: list[str] = field(default_factory=list)  # kinds of misuse in this chat (guard.py), so that a second no is worded differently
     explaining: bool = False  # the last reply explained the knowledge base, so a short message goes on with it
     misses: int = 0  # requests in a row that were not understood or not answered
     # Grader A as set on the testers' switches: for bank documents and for advice. None: as the server was started.

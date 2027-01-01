@@ -76,6 +76,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_DOCUMENTS` | JSON file to use instead of `data/documents.json`. Keep a bank's own documents outside this repository |
 | `ASSISTANT_NAMES` | JSON file with what the bank and its app are called and how people say it (`names.py`). They become "this bank" and "the app" in a message, and the assistant says them when asked who it is. It can also name another product of the bank, such as a wallet: questions about that are only answered from documents that name it. `run.sh` uses `private/names.json`. Real names stay out of this repository |
 | `ASSISTANT_BANKS` | JSON file with the other banks, how people say their names, and how many digits their account numbers usually have (`banks.py`). An empty `digits` means not certain, and then the length is not checked. `run.sh` uses `private/banks.json` |
+| `ASSISTANT_GUARDRAILS`, `ASSISTANT_MISUSE_FILE` | With `ASSISTANT_UNDERSTAND=on` only: the bank's guardrail pages (private JSON, shape in `guard.py`) and where repeated misuse is counted (`flags.py`, default `logs/misuse.db`). Not set: nothing is noticed or counted |
 | `ASSISTANT_AUDIT_FILE` | Audit log path. Default: `logs/audit.jsonl` |
 
 ### How it decides
@@ -189,6 +190,7 @@ The thresholds are constants at the top of `assistant.py`: `ROUTE_CONFIDENCE` 0.
 | `models.py` | Data shared by every part: `Route`, `ReplyKind`, `Reply`, `Session`, `Trace` |
 | `flows.py` | The transfer and bill graph: steps, next question, what a changed detail clears |
 | `scams.py` | Which stories get the scam warning |
+| `guard.py`, `flags.py` | Misuse: the model recognises it from the meaning, the customer gets the bank's polite no, and staff get a note after a few times |
 | `names.py` | The bank's own name and its app's, from a private file |
 | `banks.py` | Other banks' names and usual account number lengths, from a private file |
 | `turns.py` | The voice waits while an answer is being made |

@@ -98,6 +98,16 @@ Every request is in [results/evaluation.md](results/evaluation.md). The question
 author as the documents, so real customers will do worse. Search choices are in
 [results/search_comparison.md](results/search_comparison.md).
 
+### Customers who misuse the assistant
+
+On only with `ASSISTANT_UNDERSTAND=on` and `ASSISTANT_GUARDRAILS` set to the bank's guardrail pages (not in this repository; the shape is in `src/bank_assistant/guard.py`).
+
+- Kinds: hate and threats, another person's account, another person's PIN or code, fraud, getting around the assistant's rules.
+- The model decides from the meaning, in one or two short calls before the answer. There is no list of words.
+- The customer gets the bank's own polite no, worded differently each time. Somebody in danger always gets the danger reply instead.
+- After three times in 30 days (both set in the pages) the staff get a note: `python -m bank_assistant.flags logs/misuse.db`. It holds the customer's id, the kinds, the dates and the chats' marks in the audit log, never the words. `--seen ID` takes it away. It blocks nobody.
+- `ASSISTANT_MISUSE_FILE` is where the count is kept (default `logs/misuse.db`).
+
 ## Before real customers
 
 - **Login.** Choosing a customer on the screen stands in for the bank app's login. The customer id must come from

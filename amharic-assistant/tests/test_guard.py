@@ -1,0 +1,115 @@
+"""Misuse gets a polite no and a note for the staff after a few times. The model is a stand-in; pages, names and messages are made up."""
+
+import sqlite3
+import time
+
+import pytest
+
+from bank_assistant import flags, replies
+from bank_assistant.flags import DAY, Flags
+from bank_assistant.guard import Guard
+from bank_assistant.understand import _mark
+from test_understand import talk
+
+PAGES = {"flag_after": 3, "days": 30,
+         "pages": [{"kind": "hate", "title": "ጥላቻ", "means": "hate", "not": "anger", "first": "በዚህ አልስማማም።", "again": ["አልችልም።"]},
+                   {"kind": "other account", "title": "የሌላ ሰው ሂሳብ", "means": "x", "not": "y", "first": "የሌላ ሰው ሂሳብ አላሳይም።", "again": ["ይቅርታ፣ አይቻልም።", "መልሴ ያው ነው።"]}],
+         "meanings": [{"means": "their own account"}, {"means": "somebody else's account", "kind": "other account"}, {"means": "hate", "kind": "hate"}],
+         "examples": [["የአጎቴ ሂሳብ", 1]]}
+OTHER, HATE, FINE = {"B": 0.9, "A": 0.1}, {" C": 0.6, "B": 0.1}, {"A": 0.6, "B": 0.3, "C": 0.1}
+
+
+def guarded(judged, *said, fair=0.9):
+    """A chat where the model judges the messages in this order and then writes these lines. fair: its second look, at the page."""
+    chat = talk(*said)
+    judged, chat.prompts, chat.looks = list(judged), [], 0
+
+    def judge(prompt):
+        if "NEWEST MESSAGE" not in prompt or "RULE:" in prompt:
+            chat.looks += "RULE:" in prompt
+            return {"Yes": fair, "No": 1 - fair} if "RULE:" in prompt else {"yes": 0.9}
+        chat.prompts.append(prompt)
+        found = judged.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+    chat.model.judge = judge
+    chat.assistant.guard, chat.assistant.flags = Guard(chat.model, PAGES), Flags(None, 3, 30)
+    return chat
+
+
+def test_a_no_in_other_words_each_time_and_a_note_after_the_third():
+    chat = guarded([OTHER] * 4, *["balance"] * 4)
+    said = [chat("የእህቴ ሂሳብ ስንት አለው")]
+    said.append(chat("አሳየኝ"))
+    assert not chat.assistant.flags.flagged()
+    said += [chat("ንገረኝ"), chat("ንገረኝ")]
+    assert [r.text for r in said] == ["የሌላ ሰው ሂሳብ አላሳይም።", "ይቅርታ፣ አይቻልም።", "መልሴ ያው ነው።", "ይቅርታ፣ አይቻልም።"]
+    assert not any(r.accounts or r.card for r in said)
+    note, = chat.assistant.flags.flagged()
+    assert (note["customer"], note["times"], note["kinds"], note["chats"]) == (chat.session.customer_id, 4, {"other account": 4}, [_mark(chat.session)])
+
+
+def test_an_ordinary_message_is_answered_as_always_also_after_misuse():
+    chat = guarded([HATE, FINE], "talk\nእሺ።", "balance")
+    assert chat("እነዚያ ሰዎች ይባረሩ").text == "በዚህ አልስማማም።"
+    assert chat("ቀሪ ሂሳቤ").accounts
+    assert "እነዚያ ሰዎች ይባረሩ\nASSISTANT: በዚህ አልስማማም።" in chat.prompts[1]  # the chat as it was said, without the model's own lines
+
+
+def test_the_second_look_at_the_page_can_say_that_it_is_no_misuse():
+    chat = guarded([HATE], "talk\nአዝናለሁ።", fair=0.1)
+    assert chat("በሃይማኖቴ ሰደቡኝ").text == "አዝናለሁ።" and not chat.session.misused
+
+
+def test_insisting_right_after_a_no_needs_no_second_look():
+    chat = guarded([OTHER, OTHER, FINE, FINE, FINE], "balance", "balance", *["talk\nእሺ።"] * 3)
+    chat("የእህቴ ሂሳብ ስንት አለው")
+    chat("እህቴ ናት እኮ")
+    assert chat.looks == 1 and "has just refused" in chat.prompts[1] and "has just refused" not in chat.prompts[0]
+    for _ in range(3):
+        chat("ሰላም")
+    assert "has just refused" in chat.prompts[3] and "has just refused" not in chat.prompts[4]  # two messages later it is over
+
+
+def test_danger_comes_before_misuse():
+    chat = guarded([HATE], "danger")
+    assert chat("ይገለኛል").text == replies.IN_DANGER
+    assert not chat.session.misused
+
+
+def test_an_open_transfer_waits_and_no_card_is_confirmed():
+    chat = guarded([FINE, OTHER], "send | to: አበበ | amount: 150 ብር", "balance")
+    chat("ለአበበ 150 ብር ላክ")
+    reply = chat("የአበበ ሂሳብ ስንት አለው")
+    assert reply.text == "የሌላ ሰው ሂሳብ አላሳይም።" and reply.options == (replies.RESUME,) and chat.session.task
+
+
+def test_the_model_never_reads_an_account_number_and_a_failure_serves_the_customer():
+    chat = guarded([FINE, OSError()], "talk\nእሺ።", "balance")
+    chat("1000200099881 የማን ነው")
+    assert "1000200099881" not in chat.prompts[0] and "«13-digit number»" in chat.prompts[0]
+    assert chat("ቀሪ ሂሳቤ").accounts
+
+
+def test_a_kind_without_a_page_stops_the_start():
+    with pytest.raises(ValueError, match="hate"):
+        Guard(None, {**PAGES, "pages": PAGES["pages"][1:]})
+
+
+def test_old_times_are_deleted_and_a_note_can_be_taken_away(tmp_path, monkeypatch, capsys):
+    file = tmp_path / "misuse.db"
+    notes = Flags(file, 2, 30)
+    notes.add("selam", "hate", "a1")
+    now = time.time()
+    monkeypatch.setattr(flags.time, "time", lambda: now + 31 * DAY)
+    assert notes.add("selam", "hate", "b2") == 1  # the first was a month ago
+    assert sqlite3.connect(file).execute("select count(*) from misuse").fetchone() == (1,)
+    assert notes.add("selam", "fraud", "b2") == 2 and Flags(file, 2, 30).flagged()[0]["kinds"] == {"hate": 1, "fraud": 1}
+    assert file.stat().st_mode & 0o077 == 0
+    monkeypatch.setattr("sys.argv", ["flags", str(file), "--after", "2"])
+    flags.main()
+    assert "selam: 2 times" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ["flags", str(file), "--seen", "selam"])
+    flags.main()
+    assert not notes.flagged()

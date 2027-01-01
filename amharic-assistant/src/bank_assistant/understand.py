@@ -44,10 +44,12 @@ NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
 
 class Understanding:
-    def __init__(self, mind, talker, base) -> None:
-        """mind: the model's one call. talker: reads digits and knows what may be said. base: the Assistant this replaces,
+    def __init__(self, mind, talker, base, guard=None, flags=None) -> None:
+        """guard, flags: notice misuse and count it (guard.py, flags.py). Without them nothing is noticed or counted.
+        mind: the model's one call. talker: reads digits and knows what may be said. base: the Assistant this replaces,
         for the parts that stay as they were: the bank, the names, the lost card and the advice."""
         self.mind, self.talker, self._base = mind, talker, base
+        self.guard, self.flags = guard, flags
         self.start, self.who, self.expert, self.grader = base.start, base.who, None, base.grader
 
     def handle(self, session: Session, text: str) -> Reply:
@@ -56,7 +58,7 @@ class Understanding:
         reply = self._reply(session, text, trace)
         reply.trace = trace.steps
         self._base._audit.record({
-            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": hashlib.sha256(session.session_id.encode()).hexdigest()[:12],
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": _mark(session),
             "text": mask(text[:MAX_CHARS]), "reply": reply.kind.value, "source": reply.source and f"{reply.source.doc_id}@{reply.source.version}",
             "accounts_shown": [a.masked for a in reply.accounts], "ms": round((time.perf_counter() - start) * 1000, 1), "trace": trace.steps})
         return reply
@@ -189,6 +191,7 @@ class Understanding:
 
     def _understood(self, session: Session, text: str, trace: Trace) -> Reply:
         before = self._before(session, text)
+        page = self._misuse(session, re.sub(OPEN, "", before), trace)
         with trace.step("understand") as d:
             try:
                 meant = self.mind.understand(session.chat, session.notes.shown(text) + before)
@@ -196,6 +199,8 @@ class Understanding:
                 d["result"] = "unavailable"
                 return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
             d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
+        if page and meant.want != "danger":  # a customer in danger comes before everything
+            return self._refused(session, before, page, trace)
         if meant.want in KINDS and session.task and not self._answers(session, text, meant):
             # Nothing in it for the open request, which then only stands in the way: the same words once more, as if nothing were open.
             with trace.step("understand") as d:
@@ -214,6 +219,34 @@ class Understanding:
         if session.task and meant.want in ("talk", "ask", "again", "balance", "advice", "person", "block"):
             reply.options = (*reply.options, replies.RESUME)
         return self._said(session, before, meant.line, reply)
+
+    # ---------- misuse: the bank's guardrail pages ----------
+
+    def _plain(self, session: Session) -> list[dict[str, str]]:
+        """The chat as it was said, without the lines that only the model reads."""
+        return [{"role": m["role"], "content": re.sub(OPEN, "", m["content"]) if m["role"] == "user" else m["content"].partition("\n")[2]} for m in session.chat]
+
+    def _misuse(self, session: Session, said: str, trace: Trace):
+        if not self.guard:
+            return None
+        with trace.step("guardrails") as d:
+            try:
+                page, d["likely"] = self.guard.look(said, self._plain(session))
+            except FAILED:  # the customer is still served; what the model may say and do is checked as always
+                d["found"] = "unavailable"
+                return None
+            d["found"] = page.kind if page else "nothing"
+            return page
+
+    def _refused(self, session: Session, before: str, page, trace: Trace) -> Reply:
+        """A polite no, and one more time on the count. An open request stays open."""
+        text = self.guard.answer(page, session.misused.count(page.kind))
+        session.misused.append(page.kind)
+        with trace.step("misuse", kind=page.kind) as d:
+            if self.flags:
+                d["times"] = self.flags.add(session.customer_id, page.kind, _mark(session))
+                d["flagged"] = d["times"] >= self.flags.after
+        return self._said(session, before, "talk", Reply(ReplyKind.CHAT, text, options=(replies.RESUME,) if session.task else ()))
 
     def _answers(self, session: Session, text: str, meant: Meant) -> bool:
         """Does this message bring the open request any further?"""
@@ -446,6 +479,11 @@ class Understanding:
             return Reply(ReplyKind.BALANCE, replies.NO_ACCOUNTS)
         said = replies.balance(shown) if not kind or shown != held or len(held) == 1 else replies.account_not_held("ይህ ሂሳብ")
         return Reply(ReplyKind.BALANCE, said, accounts=tuple(shown))
+
+
+def _mark(session: Session) -> str:
+    """The chat's short mark in the audit log: the id itself opens the session."""
+    return hashlib.sha256(session.session_id.encode()).hexdigest()[:12]
 
 
 def _one_letter(a: str, b: str) -> bool:
