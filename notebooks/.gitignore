@@ -1,0 +1,8 @@
+# Private files the notebooks need. This repository is public.
+*.zip
+*.gguf
+*.xz
+*.csv
+*.jsonl
+*.safetensors
+*.wav
