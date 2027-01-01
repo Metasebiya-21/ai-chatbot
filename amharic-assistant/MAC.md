@@ -47,13 +47,13 @@ bash run.sh
 A newer `gemma-pack.zip` in Downloads is put in by itself. The model file is made from the one that is already there,
 so only 60 MB more is downloaded; it needs 3.5 GB of free disk for a moment.
 
-The demo now starts with the trained Gemma, which understands each message first. To go back, stop it and start it with:
+The demo starts with Gemma version 7. To try another one, stop it and start it with:
 
 | Command | What runs |
 |---|---|
-| `bash run.sh` | The trained Gemma |
-| `ASSISTANT_UNDERSTAND=off bash run.sh` | The earlier design with Gemma version 7 |
-| `ASSISTANT_GEMMA=6 bash run.sh` | The earlier design with Gemma version 6 |
+| `bash run.sh` | Gemma version 7 |
+| `ASSISTANT_UNDERSTAND=on bash run.sh` | The trained Gemma, which understands each message first. Still being compared |
+| `ASSISTANT_GEMMA=6 bash run.sh` | Gemma version 6 |
 
 All three use the same model file. The first start after a change reads the whole knowledge base once, which takes a few minutes.
 

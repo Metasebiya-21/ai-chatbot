@@ -32,10 +32,10 @@ uv run --no-sync pytest tests/test_assistant.py -k balance        # a few tests
 
 `bash run.sh` runs it with Gemma, the Addis Scribe microphone and the Chatterbox voice (both always on) on the CPU (Mac or Linux; [MAC.md](amharic-assistant/MAC.md)). It needs the private pack, which
 it unpacks into `amharic-assistant/private/`. Git ignores that folder; never commit it. Gemma is the only language
-model here. By default `run.sh` starts the design in which a trained Gemma understands each message first (`understand.py`,
-`adapters/mind.py`). `ASSISTANT_UNDERSTAND=off bash run.sh` starts the earlier design with version 7, and
-`ASSISTANT_GEMMA=6 bash run.sh` with version 6. All are small add-ons to one model file. llama.cpp is just the program that runs it.
-What follows under "How it decides" is the earlier design, unless it says otherwise.
+model here. By default `run.sh` starts version 7. `ASSISTANT_UNDERSTAND=on bash run.sh` starts the design in which a trained Gemma understands each
+message first (`understand.py`, `adapters/mind.py`); it waits for a comparison on whole chats.
+`ASSISTANT_GEMMA=6 bash run.sh` starts version 6. All are small add-ons to one model file. llama.cpp is just the program that runs it.
+What follows under "How it decides" is the default design, unless it says otherwise.
 
 Without models it runs as a typed chat. Model downloads and pinned versions for speech and reading aloud are in
 `amharic-assistant/README.md`.
@@ -58,6 +58,8 @@ One turn in the browser:
 4. **Read aloud:** on by default; the browser keeps the choice. A tap on the button while the speech is made does nothing, only `ሰርዝ` cancels. `GET /api/speak` takes the reply's id, never text, so nobody can make the voice say something else.
    Audio without a balance is cached for all customers; audio with a balance never is.
 
+**Download chat (CSV)**, beside the testers' switches, saves the chat as a file made in the browser, so the server still keeps no words. Only for a demo.
+
 Sessions live in memory, end after 15 minutes without a message, and keep the last 20 replies for reading aloud.
 
 | Variable | Effect |
@@ -73,7 +75,7 @@ Sessions live in memory, end after 15 minutes without a message, and keep the la
 | `ASSISTANT_GRADER_A`, `ASSISTANT_GRADER_B` | `on` or `off`. **By default A is off and B is on** (decided for the demo). Keep the code of both. Testers can switch A on the screen, separately for bank answers and advice; the choice goes with each `/api/ask` as `grade_documents` and `grade_advice` |
 | `ASSISTANT_CHAT_SEARCH` | `on` (default) or `off`. Whether a question about the chat also gets the 5 closest earlier messages of that same chat, or only the facts and the last 5 messages |
 | `ASSISTANT_EXPERT` | `on` (default) or `off`. The expert (`adapters/oracle.py`): plain Gemma has all documents in its instructions and explains them in its own words. Needs `ASSISTANT_DOCUMENTS` and a llama-server with two slots, as `run.sh` starts it (`-c 20480 -np 2 --kv-unified`) |
-| `ASSISTANT_UNDERSTAND` | `on` or `off` (default in the code; `run.sh` turns it on). The model understands each message first, in one call, and code checks every detail against the customer's words. It replaces the expert. Needs the three below and two slots |
+| `ASSISTANT_UNDERSTAND` | `on` or `off` (default, also in `run.sh`). The model understands each message first, in one call, and code checks every detail against the customer's words. It replaces the expert. Needs the three below and two slots |
 | `ASSISTANT_MIND_PROMPT` | File with its instructions. Private: never commit it |
 | `ASSISTANT_MIND_STRENGTH`, `ASSISTANT_MIND_ADDON` | Strength of its trained add-on (0.5 in `run.sh`), and its number in the order llama-server loaded them (1; version 7 is 0) |
 | `ASSISTANT_NLI_DIR` | Folder with `model.onnx` and `tokenizer.json` of an NLI model. It then does grader B's check instead of the chat model, sentence by sentence (`ASSISTANT_NLI_BY_SENTENCE`, `on` by default). Needs the `check` extra and 1.1 GB of memory. `run.sh` uses `private/nli` if it is there |
