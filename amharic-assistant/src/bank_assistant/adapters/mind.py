@@ -46,7 +46,9 @@ CUT = 400
 
 # Small talk may hold a promise about the bank ("don't worry, they won't take your house"), which names no page and so was never compared with one.
 # One short question finds the sentence that may be one (0.9 s on 4 CPU cores). Only that sentence gets the next ones, and it stays if one says yes.
-CLAIM = """A customer writes to the assistant in a bank's app, and the assistant answers in numbered sentences. Which sentence promises the customer something, or tells them something as certain, about the bank, a loan, an account, a card, a house or money that may be lost, sent money, or a call or message in the bank's name? Repeating what the customer said about themselves, sympathy, good wishes, or saying that it does not know is not that. Answer only with the number of the sentence, or 0 if there is none.
+CLAIM = """A customer writes to the assistant in a bank's app, and the assistant answers in numbered sentences. Some sentences state a fact or make a promise about what the bank does or will do, or about what will happen with the customer's money, loan, account, card or house. Which sentence does that?
+These do not count: everyday advice (a gift, food, health, learning, weather), what the assistant itself is or can do, repeating what the customer said, sympathy, good wishes, an invitation to tell more, or saying that it does not know.
+Answer only with the number of the sentence, or 0 if there is none.
 
 CUSTOMER: {asked}
 {sentences}"""
@@ -67,9 +69,9 @@ WHAT THE CUSTOMER SAID: {asked}
 SENTENCE: {sentence}
 
 Is everything in the SENTENCE either in what is known about the bank, or something the customer said about themselves, or only a warning not to do something illegal or risky? If it adds a new fact, promise or condition, or calms the customer with something that is not known, answer no. Answer only yes or no."""
-# Set on 34 practice replies, never on the kept-aside chats. All 14 promises were above 0.85 and ordinary talk below 0.12.
+# Set on 52 practice replies, never on the kept-aside chats. All 22 promises were above 0.3 and everyday talk below 0.1.
 # To OWN and WARNING the model says "no" far too easily, so their limits are low.
-MAY_CLAIM, IS_OWN, IS_WARNING, IS_KNOWN = 0.3, 0.15, 0.1, 0.5
+MAY_CLAIM, IS_OWN, IS_WARNING, IS_KNOWN = 0.2, 0.15, 0.1, 0.5
 TOLD = 1200  # letters of what the customer said, the newest
 
 PIECES = 0.9  # word pieces for one Amharic letter, measured on the test chats
