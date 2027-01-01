@@ -40,9 +40,10 @@ FAILED = (OSError, RuntimeError, KeyError, ValueError)
 # "not", "wrong", "but", "wait": no yes to money when one of these is in it.
 AGAINST = re.compile(r"(?:^|\s)(?:አይ|አይደለም|ግን|ቆይ|ቆዪ|ቆዩ|ገና|በኋላ|ብቻ)(?=\W|$)|ስህተት|ተሳስ|ሳይሆን|አይደለ|አልፈልግ|ይቅር|ከሆነ|[?？]|ወይ(?=\W|$)|ወይስ")
 SENTENCES = re.compile(r"[^።!?？]+[።!?？]?")
-# The model says that it was not told, did not hear or does not remember.
-NOT_TOLD = re.compile(r"አልነገሩ|አልጠቀሱ|አልተነገረ|አልሰማሁ|አልገባኝ|አላስታው|አላውቅም")
+# "You told me that ...": about the chat and not about the bank. Its words still have to be the customer's own.
+REMINDS = re.compile(r"ነግረውኛል|ነገሩኝ|ብለውኛል|ብለዋል|ጠቅሰዋል")
 OPEN = re.compile(r"^\[open:.*?\] ")
+SHORT = 25  # letters; "ሰላም!" may be said twice
 LOOK = 80  # earlier messages that are searched
 NUMBERED = re.compile(r"\+?\d(?:[\s-]?\d){7,}")
 
@@ -192,10 +193,14 @@ class Understanding:
         return reply
 
     def _understood(self, session: Session, text: str, trace: Trace) -> Reply:
-        before = self._before(session, text)
+        before, shown = self._before(session, text), session.notes.shown(text)
+        if earlier := self._earlier(session, text, trace):
+            shown = f"[memory: {'; '.join([*filter(None, [shown[len('[memory: '):-len('] ')]]), *(f'ያሉት = {m[:80]}' for m in earlier)])}] "
         with trace.step("understand") as d:
             try:
-                meant = self.mind.understand(session.chat, session.notes.shown(text) + before)
+                meant = self.mind.understand(session.chat, shown + before)
+                if meant.want in ("talk", "again") and len(meant.reply) > SHORT and self._same_again(session, meant.reply):
+                    meant = self.mind.understand(session.chat, shown + before, other=True)
             except FAILED:
                 d["result"] = "unavailable"
                 return Reply(ReplyKind.UNAVAILABLE, replies.SAY_AGAIN, options=self.start)
@@ -209,8 +214,6 @@ class Understanding:
                 except FAILED:
                     pass
                 d.update(want=meant.want, details=sorted(meant.details), pages=[p.doc_id for p in meant.pages])
-        if meant.want in ("talk", "again") and NOT_TOLD.search(meant.reply):
-            meant = self._look_back(session, text, before, trace) or meant
         was_closed, session.closed = session.closed, False
         for key, value in meant.facts:
             said = re.sub(OPEN, "", before)
@@ -221,24 +224,22 @@ class Understanding:
             reply.options = (*reply.options, replies.RESUME)
         return self._said(session, before, meant.line, reply)
 
-    def _look_back(self, session: Session, text: str, before: str, trace: Trace) -> Meant | None:
-        """Before it says "you have not told me": find the customer's own earlier messages that answer this, and ask again with them in front."""
+    def _earlier(self, session: Session, text: str, trace: Trace) -> list[str]:
+        """The customer's own earlier messages that this one asks about. Left to itself the model often says "you have not told me"
+        about something that stands a few messages back, so they are put right in front of the question."""
         said = [re.sub(OPEN, "", m["content"]) for m in session.chat if m["role"] == "user"][-LOOK:]
         if not said:
-            return None
+            return []
         with trace.step("look back") as d:
             try:
-                found = self.mind.where(text, said)
-                d["found"] = len(found)
-                if not found:
-                    return None
-                facts = session.notes.shown(text)[len("[memory: "):-len("] ")]
-                quoted = "; ".join([*filter(None, [facts]), *(f"ያሉት = {m[:80]}" for m in found)])
-                meant = self.mind.understand(session.chat, f"[memory: {quoted}] {before}")
+                found = self.mind.where(text, said[-1], said) if self.mind.asks_back(text, said[-1]) else []
             except FAILED:
-                return None
-            d["want"] = meant.want
-        return meant if meant.want == "talk" and not NOT_TOLD.search(meant.reply) else None
+                found = []
+            d["found"] = len(found)
+        return found
+
+    def _same_again(self, session: Session, reply: str) -> bool:
+        return any(m["role"] == "assistant" and m["content"].partition("\n")[2].strip() == reply for m in session.chat)
 
     def _answers(self, session: Session, text: str, meant: Meant) -> bool:
         """Does this message bring the open request any further?"""
@@ -344,7 +345,7 @@ class Understanding:
         sentences = [s.strip() for s in SENTENCES.findall(reply) if s.strip()]
         questions = [s for s in sentences if s[-1] in "?？"]
         kept = [s for s in sentences if s not in questions]
-        open_, notes, out = [s for s in kept if not NOT_THERE.match(s)], [], False
+        open_, notes, out = [s for s in kept if not NOT_THERE.match(s) and not self._reminds(s, theirs)], [], False
         try:
             while open_ and (found := self.mind.claim(open_, asked)) is not None:  # the strongest claim first, then what is left
                 sentence = open_.pop(found)
@@ -358,6 +359,10 @@ class Understanding:
         said = "; ".join(["small talk", *notes])
         left = [*kept, *questions] or [replies.NOT_CERTAIN]
         return (" ".join(left), f"{said}: left out") if out else (reply, said)
+
+    def _reminds(self, sentence: str, theirs: str) -> bool:
+        words, told = [w for w in re.findall(r"[ሀ-ፚ]+", sentence) if not REMINDS.search(w)], fold(theirs)
+        return bool(REMINDS.search(sentence) and words) and sum(self._heard(w, told) for w in words) * 2 >= len(words)
 
     # ---------- transfers, bills and airtime: the steps in flows.py ----------
 

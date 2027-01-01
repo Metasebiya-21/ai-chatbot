@@ -39,6 +39,7 @@ wrong ::= " | wrong: " ("to" | "amount" | "way" | "bank" | "wallet" | "number" |
 words ::= [^|\n?] [^|\n?]{0,39}
 number ::= [0-9]{1,3}
 '''
+OTHER_WORDS = 0.8  # temperature when the likeliest reply was already given in this chat
 LONGEST = 5500  # word pieces of conversation, about 70 turns; older turns go in one step, because the rest is then read again
 # Some layers see only the last 512 word pieces, and llama-server writes new text over what is older, also with --swa-full. A new chat needs
 # the end of the pages again: then a part is missing without a warning, or all pages are read again (100 s and more on 4 CPU cores).
@@ -58,7 +59,20 @@ CUSTOMER: {asked}
 WHERE = """Messages that a customer wrote in one chat, the oldest first:
 {said}
 
-Which of these messages hold the answer to the question "{asked}"? "X ነኝ" and "X እባላለሁ" tell the customer's name or job. Corrections come later: name those too. Answer only with the numbers, separated by commas, or 0 if none of them does."""
+The customer now writes: "{asked}"
+Their message just before it: "{before}"
+
+Which of the numbered messages hold what they want to be reminded of? "X ነኝ" and "X እባላለሁ" tell the customer's name or job. Corrections come later: name those too. Answer only with the numbers, separated by commas, or 0 if none of them does."""
+BACK = """A customer chats with an assistant in Amharic. Words may be misspelt.
+THE CUSTOMER'S MESSAGE BEFORE: {before}
+THE CUSTOMER'S MESSAGE NOW: {asked}
+
+Who can know what the message now asks for?
+1 = it asks nothing: the customer greets, tells something, feels something, thanks or orders something
+2 = the assistant or the bank: a question about the assistant, the bank, its services, or a request for advice or an opinion
+3 = only the customer: a question about the customer's own name, job, family, loss, purchase or plan, or a complaint that they have already said it
+Answer only with the number."""
+ASKS_BACK = 0.4  # low on purpose: a needless search costs two seconds, a missed one a wrong "you have not told me"
 FOUND = 3  # messages put in front of the question, the newest
 OWN = """Compare one sentence of an assistant with what the customer told it. Does the sentence only repeat what the customer told about themselves, such as their own rent, salary, plan or family, or only advise them to be honest and careful? If it says anything about what the bank does, gives, pays back, forgives or promises, or about a call, a message or a link, answer no. Answer only yes or no.
 
@@ -121,14 +135,15 @@ class Mind(Oracle):
             self._kept = name
         self._check("ሰላም", (), "")
 
-    def understand(self, chat: list[dict[str, str]], text: str) -> Meant:
-        """chat: earlier turns as this class wrote and read them. Raises like the chat model when that is down."""
+    def understand(self, chat: list[dict[str, str]], text: str, other: bool = False) -> Meant:
+        """chat: earlier turns as this class wrote and read them. other: in other words than the likeliest ones.
+        Raises like the chat model when that is down."""
         messages = [*chat, {"role": "user", "content": text}]
         same = next((i for i, (a, b) in enumerate(zip(self._held, messages)) if a != b), min(len(self._held), len(messages)))
         if self._kept and (not chat or not same or sum(len(m["content"]) for m in self._held[same:]) * PIECES > CUT):
             self._model.slot(SLOT, "restore", self._kept, READ)
         self._held = messages
-        said = self._say(messages)
+        said = self._say(messages, **({"temperature": OTHER_WORDS, "seed": len(messages)} if other else {}))
         self._held = [*messages, {"role": "assistant", "content": said}]
         return self.read(said)
 
@@ -144,9 +159,13 @@ class Mind(Oracle):
     def holds(self, reply: str, pages: tuple[Document, ...], said: str) -> tuple[bool, str]:
         return self._check(reply, pages, said)
 
-    def where(self, asked: str, said: list[str]) -> list[str]:
+    def asks_back(self, asked: str, before: str) -> bool:
+        """Does the message need something that only the customer can have said?"""
+        return self._model.judge(BACK.format(asked=asked, before=before)).get("3", 0) >= ASKS_BACK
+
+    def where(self, asked: str, before: str, said: list[str]) -> list[str]:
         """The customer's earlier messages that answer a question about the chat, the oldest first."""
-        found = self._model.complete([{"role": "user", "content": WHERE.format(asked=asked, said="\n".join(f"{i}. {m}" for i, m in enumerate(said, 1)))}], 16, 0.0, 0)
+        found = self._model.complete([{"role": "user", "content": WHERE.format(asked=asked, before=before, said="\n".join(f"{i}. {m}" for i, m in enumerate(said, 1)))}], 16, 0.0, 0)
         numbers = sorted({int(n) for n in re.findall(r"\d+", found) if 0 < int(n) <= len(said)})
         return [said[n - 1] for n in numbers[-FOUND:]]
 
@@ -186,8 +205,8 @@ class Mind(Oracle):
         reply = " ".join(re.sub(r"[*_#`]", "", reply).split()).replace("::", "።")
         return Meant(want if want in WANTS else "again", details, reply, pages, facts, line)
 
-    def _say(self, messages: list[dict[str, str]], max_tokens: int = 240) -> str:
-        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR, lora=self._lora)
+    def _say(self, messages: list[dict[str, str]], max_tokens: int = 240, **more) -> str:
+        return self._model.complete([{"role": "system", "content": self._system}, *messages], max_tokens, scale=self._strength, slot=SLOT, grammar=GRAMMAR, lora=self._lora, **more)
 
 
 def shorten(chat: list[dict[str, str]]) -> None:
